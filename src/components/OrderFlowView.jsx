@@ -136,17 +136,18 @@ const OF_FRESH_MS = 10_000;
 const OF_STALE_MAX_MS = 300_000;
 const memoryOrderFlowCache = new Map();
 const inflightOrderFlowScans = new Map();
+const chartTfCache = new Map();
 
-function readOrderFlowCache(tf) {
+function readOrderFlowCache(tf, { allowStale = false } = {}) {
   const mem = memoryOrderFlowCache.get(tf);
-  if (mem && Date.now() - mem.updatedAt < OF_STALE_MAX_MS) {
+  if (mem && (allowStale || Date.now() - mem.updatedAt < OF_STALE_MAX_MS)) {
     return mem;
   }
   try {
     const raw = localStorage.getItem(`${OF_CACHE_PREFIX}${tf}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && Date.now() - Number(parsed.updatedAt || 0) < OF_STALE_MAX_MS) {
+    if (parsed && (allowStale || Date.now() - Number(parsed.updatedAt || 0) < OF_STALE_MAX_MS)) {
       memoryOrderFlowCache.set(tf, parsed);
       return parsed;
     }
@@ -359,21 +360,19 @@ async function runSharedOrderFlowScan(timeframe = "all", { force = false } = {})
   }
 }
 
-let didPrefetchAllTfs = false;
+let lastPrefetchAt = 0;
 function prefetchAllOrderFlowTimeframes() {
-  if (didPrefetchAllTfs) return;
-  didPrefetchAllTfs = true;
-  (async () => {
-    for (const tf of ["3m", "1h", "4h", "1d"]) {
-      if (!readOrderFlowCache(tf)) {
-        try {
-          await runSharedOrderFlowScan(tf);
-        } catch {
-          /* ignore background prefetch errors */
-        }
-      }
-    }
-  })();
+  const now = Date.now();
+  if (now - lastPrefetchAt < 25_000) return;
+  lastPrefetchAt = now;
+  const allTfs = ["1m", "3m", "5m", "15m", "1h", "4h", "1d"];
+  Promise.allSettled(
+    allTfs.map((tf) => {
+      const cached = readOrderFlowCache(tf);
+      if (cached && now - cached.updatedAt < OF_FRESH_MS) return Promise.resolve(cached);
+      return runSharedOrderFlowScan(tf);
+    }),
+  ).catch(() => {});
 }
 
 export async function fetchOrderFlowNewSignals() {
@@ -463,11 +462,11 @@ export default function OrderFlowView({
 
   const scanReqIdRef = useRef(0);
 
-  // Shared cached scanner across liquid Binance Futures pairs & timeframes
+  // Shared cached scanner across liquid Binance Futures pairs & timeframes (0ms instant switch)
   const scanMarkets = useCallback(
     async (force = false) => {
       const reqId = ++scanReqIdRef.current;
-      const cached = readOrderFlowCache(timeframe);
+      const cached = readOrderFlowCache(timeframe, { allowStale: true });
       if (cached) {
         setWatchedCount(cached.watchedCount);
         setSignals(cached.signals);
@@ -475,8 +474,6 @@ export default function OrderFlowView({
         setFlowStats(cached.flowStats);
         setScanning(false);
       } else {
-        setSignals([]);
-        setHistorySignals([]);
         setScanning(true);
       }
       try {
@@ -760,10 +757,10 @@ export default function OrderFlowView({
 
                   <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
                     <div className="flex items-center gap-1.5">
-                      {sig.status === "CONFIRMING" ? (
+                      {sig.status === "CONFIRMING" && (IV_SEC[sig.timeframe] || 300) - ageSec > 0 ? (
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-terminal-yellow/15 border border-terminal-yellow/35 text-terminal-yellow cw-num">
                           <CircleNotch weight="bold" className="w-3 h-3 animate-spin" />
-                          CONFIRMING · {formatCountdown(Math.max(0, (IV_SEC[sig.timeframe] || 300) - ageSec))}
+                          CONFIRMING · {formatCountdown((IV_SEC[sig.timeframe] || 300) - ageSec)}
                         </span>
                       ) : isNew ? (
                         <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-mint/15 border border-mint/30 text-mint cw-num">
@@ -1235,7 +1232,7 @@ function OrderFlowSignalChart({
     };
   }, [drawAbsorptionCircles, signal.price]);
 
-  // Load klines + depth + combined live WebSocket (aggTrade + depth20@100ms + kline)
+  // Load klines + depth + combined live WebSocket (0ms instant from chartTfCache + parallel TF preload)
   useEffect(() => {
     let alive = true;
     const sym = signal.symbol;
@@ -1244,6 +1241,71 @@ function OrderFlowSignalChart({
     wallTrackerRef.current.clear();
     setSpoofLog([]);
     seededRef.current = false;
+
+    // 0ms instant hydration from chartTfCache when switching timeframes
+    const tfKey = `${sym}:${chartIv}`;
+    const instant = chartTfCache.get(tfKey);
+    if (instant && instant.candles?.length) {
+      candlesRef.current = instant.candles;
+      setCandles(instant.candles);
+      const lastBar = instant.candles[instant.candles.length - 1];
+      setLastPrice(lastBar.close);
+      setLiveVol({
+        buyUsd: (lastBar.buyVol || 0) * lastBar.close,
+        sellUsd: (lastBar.sellVol || 0) * lastBar.close,
+      });
+      if (instant.dom) {
+        domRef.current = instant.dom;
+        setDom(instant.dom);
+      }
+      if (instant.absorptions) {
+        absorptionsRef.current = instant.absorptions;
+        setAbsorptions(instant.absorptions);
+      }
+    }
+
+    // Background parallel preload of all 7 timeframes for this coin so future TF clicks are 0ms
+    const preloadChartTfs = async () => {
+      const tfs = CHART_TIMEFRAMES.map((t) => t.value).filter((t) => t !== chartIv);
+      await Promise.allSettled(
+        tfs.map(async (tf) => {
+          const k = `${sym}:${tf}`;
+          const prev = chartTfCache.get(k);
+          if (prev && Date.now() - prev.ts < 20_000) return;
+          const lim = getLookbackForTimeframe(tf);
+          let rows = null;
+          for (const url of [
+            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
+            `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
+          ]) {
+            try {
+              const r = await fetch(url);
+              if (r.ok) {
+                const j = await r.json();
+                if (Array.isArray(j) && j.length) {
+                  rows = j;
+                  break;
+                }
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          if (!rows || !alive) return;
+          const parsed = parseBinanceKlines(rows);
+          if (!parsed.length) return;
+          const hvn = updateHvnState(parsed, domRef.current, k);
+          const abs = detectAbsorptionSignals(parsed, sym, hvn, { includeStopped: true, includeLive: true });
+          chartTfCache.set(k, {
+            candles: parsed,
+            dom: domRef.current,
+            absorptions: abs,
+            ts: Date.now(),
+          });
+        }),
+      );
+    };
+    preloadChartTfs();
 
     const load = async (attempt = 0) => {
       try {
@@ -1380,6 +1442,12 @@ function OrderFlowSignalChart({
         }
         absorptionsRef.current = list;
         setAbsorptions(list);
+        chartTfCache.set(tfKey, {
+          candles: parsed,
+          dom: parsedDom || domRef.current,
+          absorptions: list,
+          ts: Date.now(),
+        });
       } catch {
         /* ignore */
       }
@@ -1688,6 +1756,12 @@ function OrderFlowSignalChart({
         }
         absorptionsRef.current = list;
         setAbsorptions(list);
+        chartTfCache.set(tfKey, {
+          candles: candlesRef.current,
+          dom: domRef.current,
+          absorptions: list,
+          ts: Date.now(),
+        });
         requestAnimationFrame(drawAbsorptionCircles);
       } catch {
         /* ignore */
@@ -1919,16 +1993,14 @@ function OrderFlowSignalChart({
                       : "bg-coral/15 border border-coral/30 text-coral"
                 }`}
               >
-                {tfSetup.status === "CONFIRMING" ? (
+                {tfSetup.status === "CONFIRMING" &&
+                (IV_SEC[chartIv] || 300) - Math.max(0, chartNowSec - (tfSetup.time - TZ_SHIFT)) > 0 ? (
                   <>
                     <CircleNotch weight="bold" className="w-3 h-3 animate-spin" />
                     <span>
                       CONFIRMING ·{" "}
                       {formatCountdown(
-                        Math.max(
-                          0,
-                          (IV_SEC[chartIv] || 300) - Math.max(0, chartNowSec - (tfSetup.time - TZ_SHIFT)),
-                        ),
+                        (IV_SEC[chartIv] || 300) - Math.max(0, chartNowSec - (tfSetup.time - TZ_SHIFT)),
                       )}
                     </span>
                   </>

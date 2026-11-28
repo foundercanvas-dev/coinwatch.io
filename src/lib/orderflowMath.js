@@ -405,7 +405,10 @@ export function detectAbsorptionSignals(
       const score = Math.min(99, baseScore + (deltaFlippedUp ? 8 : 0));
       const nextCandle = candles[i + 1];
       const reactionOk = Boolean(nextCandle && nextCandle.close >= cur.close * 0.9995);
-      const status = !isLive && reactionOk ? "CONFIRMED" : "CONFIRMING";
+      // Only an open/live candle (or one without a next candle yet) can be CONFIRMING;
+      // closed candles that failed next-candle reaction must NOT stay stuck at CONFIRMING 00:00.
+      if (!isLive && nextCandle && !reactionOk) continue;
+      const status = !isLive && nextCandle && reactionOk ? "CONFIRMED" : "CONFIRMING";
       const baseRef = nextCandle ? nextCandle.open : cur.close;
       const entryPrice = +(baseRef - Math.max(0, baseRef - cur.low) * 0.25).toFixed(8);
       signals.push({
@@ -458,7 +461,10 @@ export function detectAbsorptionSignals(
       const score = Math.min(99, baseScore + (deltaFlippedDown ? 8 : 0));
       const nextCandle = candles[i + 1];
       const reactionOk = Boolean(nextCandle && nextCandle.close <= cur.close * 1.0005);
-      const status = !isLive && reactionOk ? "CONFIRMED" : "CONFIRMING";
+      // Only an open/live candle (or one without a next candle yet) can be CONFIRMING;
+      // closed candles that failed next-candle reaction must NOT stay stuck at CONFIRMING 00:00.
+      if (!isLive && nextCandle && !reactionOk) continue;
+      const status = !isLive && nextCandle && reactionOk ? "CONFIRMED" : "CONFIRMING";
       const baseRef = nextCandle ? nextCandle.open : cur.close;
       const entryPrice = +(baseRef + Math.max(0, cur.high - baseRef) * 0.25).toFixed(8);
       signals.push({
