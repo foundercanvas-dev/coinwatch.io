@@ -2439,8 +2439,7 @@ function OrderFlowSignalChart({
                     style={{
                       height: `${sellPct}%`,
                       background:
-                        "linear-gradient(180deg, rgba(255, 92, 116, 0.92) 0%, rgba(242, 112, 124, 0.55) 60%, rgba(242, 112, 124, 0.20) 100%)",
-                      boxShadow: "0 0 14px rgba(242, 112, 124, 0.35)",
+                        "linear-gradient(180deg, rgba(255, 92, 116, 0.95) 0%, rgba(242, 112, 124, 0.68) 70%, rgba(242, 112, 124, 0.45) 100%)",
                     }}
                   />
                   <div
@@ -2448,13 +2447,23 @@ function OrderFlowSignalChart({
                     style={{
                       height: `${buyPct}%`,
                       background:
-                        "linear-gradient(0deg, rgba(82, 242, 152, 0.92) 0%, rgba(126, 230, 163, 0.55) 60%, rgba(126, 230, 163, 0.20) 100%)",
-                      boxShadow: "0 0 14px rgba(126, 230, 163, 0.35)",
+                        "linear-gradient(0deg, rgba(82, 242, 152, 0.95) 0%, rgba(126, 230, 163, 0.68) 70%, rgba(126, 230, 163, 0.45) 100%)",
                     }}
                   />
+                  {/* Fixed 50% midpoint reference line */}
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 top-1/2 h-px bg-white/40 pointer-events-none"
+                    className="absolute inset-x-0 top-1/2 h-px bg-white/30 pointer-events-none"
+                  />
+                  {/* Prominent live moving split line between Sellers & Buyers */}
+                  <span
+                    aria-hidden="true"
+                    className={`absolute inset-x-0 -translate-y-1/2 h-[3px] pointer-events-none ${
+                      buyPct >= sellPct
+                        ? "bg-mint shadow-[0_0_8px_rgba(126,230,163,0.95)]"
+                        : "bg-coral shadow-[0_0_8px_rgba(242,112,124,0.95)]"
+                    }`}
+                    style={{ top: `${sellPct}%` }}
                   />
                 </div>
 
