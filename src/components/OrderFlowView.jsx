@@ -1313,7 +1313,7 @@ function OrderFlowSignalChart({
       }
     }
 
-    // Background parallel preload of all 7 timeframes for this coin so future TF clicks are 0ms
+    // Background parallel preload of other timeframes AFTER active chart loads (prevents stealing connections)
     const preloadChartTfs = async () => {
       const tfs = CHART_TIMEFRAMES.map((t) => t.value).filter((t) => t !== chartIv);
       const refPx = Number(signal.price || 0);
@@ -1326,9 +1326,8 @@ function OrderFlowSignalChart({
           const fetchIv = tf === "45m" ? "15m" : tf;
           let rows = null;
           for (const url of [
-            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${fetchIv}&limit=${lim}`,
             `/api/orderflow/snapshot?timeframe=${encodeURIComponent(tf)}`,
-            `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=${encodeURIComponent(tf)}`,
+            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${fetchIv}&limit=${lim}`,
             `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${fetchIv}&limit=${lim}`,
           ]) {
             try {
@@ -1336,6 +1335,9 @@ function OrderFlowSignalChart({
               if (r.ok) {
                 const j = await r.json();
                 let cand = Array.isArray(j) ? j : j?.klines?.[`${sym}:${tf}`];
+                if (!cand && tf === "45m" && j?.klines?.[`${sym}:15m`]) {
+                  cand = aggregateRows45m(j.klines[`${sym}:15m`]);
+                }
                 if (Array.isArray(cand) && cand.length) {
                   if (tf === "45m" && Array.isArray(j)) cand = aggregateRows45m(cand);
                   const lastClose = Number(cand[cand.length - 1][4] || 0);
@@ -1364,7 +1366,6 @@ function OrderFlowSignalChart({
         }),
       );
     };
-    preloadChartTfs();
 
     const load = async (attempt = 0) => {
       try {
@@ -1391,12 +1392,17 @@ function OrderFlowSignalChart({
           for (const snapUrl of [
             `/api/orderflow/snapshot?timeframe=${encodeURIComponent(chartIv)}`,
             `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=${encodeURIComponent(chartIv)}`,
+            ...(chartIv === "45m" ? [`/api/orderflow/snapshot?timeframe=15m`, `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=15m`] : []),
           ]) {
             try {
               const r = await fetch(snapUrl);
               if (r.ok) {
                 const json = await r.json();
-                const rows = json?.klines?.[`${sym}:${chartIv}`];
+                let rows = json?.klines?.[`${sym}:${chartIv}`];
+                if ((!Array.isArray(rows) || !rows.length) && chartIv === "45m") {
+                  const r15 = json?.klines?.[`${sym}:15m`];
+                  if (Array.isArray(r15) && r15.length) rows = aggregateRows45m(r15);
+                }
                 if (Array.isArray(rows) && rows.length) return rows;
               }
             } catch {
@@ -1470,9 +1476,12 @@ function OrderFlowSignalChart({
           dayCandlesRef.current = parseBinanceKlines(dayRows);
         }
         const parsed = parseBinanceKlines(klineRows);
-        if (!parsed.length && attempt < 2) {
-          setTimeout(() => alive && load(attempt + 1), 1500);
+        if (!parsed.length && attempt < 4) {
+          setTimeout(() => alive && load(attempt + 1), 1200);
           return;
+        }
+        if (parsed.length) {
+          preloadChartTfs();
         }
         candlesRef.current = parsed;
         setCandles(parsed);
@@ -1604,15 +1613,20 @@ function OrderFlowSignalChart({
             const askPx = Number(data.a);
             const askQty = Number(data.A);
             if (bidPx > 0 && askPx > 0 && domRef.current?.bids?.length && domRef.current?.asks?.length) {
-              const nextBids = [...domRef.current.bids];
-              const nextAsks = [...domRef.current.asks];
-              nextBids[0] = { ...nextBids[0], price: bidPx, qty: bidQty, usd: bidPx * bidQty };
-              nextAsks[nextAsks.length - 1] = {
-                ...nextAsks[nextAsks.length - 1],
+              // Update best bid/ask cleanly without creating duplicate price keys or breaking sort order
+              const nextBids = domRef.current.bids
+                .filter((b) => b.price < bidPx)
+                .slice(0, 24);
+              nextBids.unshift({ ...domRef.current.bids[0], price: bidPx, qty: bidQty, usd: bidPx * bidQty });
+              const nextAsks = domRef.current.asks
+                .filter((a) => a.price > askPx)
+                .slice(-24);
+              nextAsks.push({
+                ...domRef.current.asks[domRef.current.asks.length - 1],
                 price: askPx,
                 qty: askQty,
                 usd: askPx * askQty,
-              };
+              });
               const nextDom = { ...domRef.current, bids: nextBids, asks: nextAsks };
               domRef.current = nextDom;
               pendingDom = nextDom;
@@ -2448,9 +2462,9 @@ function OrderFlowSignalChart({
             </div>
 
             <div className="flex-1 overflow-hidden cw-num text-[11px] flex flex-col justify-between">
-              <div>
-                {dom.asks.slice(-10).map((a) => (
-                  <div key={`a-${a.price}`} className="relative grid grid-cols-3 px-2.5 py-1 items-center">
+              <div className="overflow-hidden">
+                {dom.asks.slice(-10).map((a, idx) => (
+                  <div key={`ask-${idx}`} className="relative grid grid-cols-3 px-2.5 py-1 items-center">
                     <span
                       className="absolute inset-y-0 right-0 pointer-events-none"
                       style={{
@@ -2476,13 +2490,19 @@ function OrderFlowSignalChart({
               </div>
 
               <div className="px-2.5 py-1.5 border-y border-white/[0.06] bg-white/[0.02] flex items-center justify-between shrink-0">
-                <span className="text-[13px] font-semibold text-mint">{fmtPrice(lastPrice)}</span>
+                <span className="text-[13px] font-semibold text-mint">
+                  {fmtPrice(
+                    dom.bids[0]?.price && dom.asks[dom.asks.length - 1]?.price
+                      ? (dom.bids[0].price + dom.asks[dom.asks.length - 1].price) / 2
+                      : lastPrice,
+                  )}
+                </span>
                 <span className="text-[10px] text-fog-2">MID</span>
               </div>
 
-              <div>
-                {dom.bids.slice(0, 10).map((b) => (
-                  <div key={`b-${b.price}`} className="relative grid grid-cols-3 px-2.5 py-1 items-center">
+              <div className="overflow-hidden">
+                {dom.bids.slice(0, 10).map((b, idx) => (
+                  <div key={`bid-${idx}`} className="relative grid grid-cols-3 px-2.5 py-1 items-center">
                     <span
                       className="absolute inset-y-0 right-0 pointer-events-none"
                       style={{
