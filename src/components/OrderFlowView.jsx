@@ -1267,6 +1267,7 @@ function OrderFlowSignalChart({
     // Background parallel preload of all 7 timeframes for this coin so future TF clicks are 0ms
     const preloadChartTfs = async () => {
       const tfs = CHART_TIMEFRAMES.map((t) => t.value).filter((t) => t !== chartIv);
+      const refPx = Number(signal.price || 0);
       await Promise.allSettled(
         tfs.map(async (tf) => {
           const k = `${sym}:${tf}`;
@@ -1276,14 +1277,21 @@ function OrderFlowSignalChart({
           let rows = null;
           for (const url of [
             `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
+            `/api/orderflow/snapshot?timeframe=${encodeURIComponent(tf)}`,
+            `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=${encodeURIComponent(tf)}`,
             `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
           ]) {
             try {
               const r = await fetch(url);
               if (r.ok) {
                 const j = await r.json();
-                if (Array.isArray(j) && j.length) {
-                  rows = j;
+                const cand = Array.isArray(j) ? j : j?.klines?.[`${sym}:${tf}`];
+                if (Array.isArray(cand) && cand.length) {
+                  const lastClose = Number(cand[cand.length - 1][4] || 0);
+                  if (url.includes("api.binance.com") && refPx > 0 && Math.abs(lastClose - refPx) / refPx > 0.4) {
+                    continue;
+                  }
+                  rows = cand;
                   break;
                 }
               }
@@ -1311,9 +1319,9 @@ function OrderFlowSignalChart({
       try {
         const lookbackLimit = getLookbackForTimeframe(chartIv);
         const fetchKlinesSafe = async () => {
+          const refPx = Number(signal.price || 0);
           for (const url of [
             `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${chartIv}&limit=${lookbackLimit}`,
-            `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${chartIv}&limit=${lookbackLimit}`,
           ]) {
             try {
               const r = await fetch(url);
@@ -1339,6 +1347,23 @@ function OrderFlowSignalChart({
             } catch {
               /* try next */
             }
+          }
+          // Only fall back to Spot if the coin is active on Spot at the same price (never delisted 2024 Spot data)
+          try {
+            const r = await fetch(
+              `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${chartIv}&limit=${lookbackLimit}`,
+            );
+            if (r.ok) {
+              const rows = await r.json();
+              if (Array.isArray(rows) && rows.length) {
+                const lastClose = Number(rows[rows.length - 1][4] || 0);
+                if (!(refPx > 0 && Math.abs(lastClose - refPx) / refPx > 0.4)) {
+                  return rows;
+                }
+              }
+            }
+          } catch {
+            /* ignore */
           }
           return null;
         };
@@ -1548,6 +1573,13 @@ function OrderFlowSignalChart({
             const list = candlesRef.current;
             if (list.length) {
               const last = list[list.length - 1];
+              // Guard against mismatched/stale candle series creating a vertical spike
+              if (
+                (bucketTime - last.time > ivSec * 24) ||
+                (last.close > 0 && Math.abs(price - last.close) / last.close > 0.4)
+              ) {
+                return;
+              }
               if (bucketTime > last.time) {
                 const newBar = {
                   time: bucketTime,
@@ -1623,6 +1655,12 @@ function OrderFlowSignalChart({
             };
             const list = candlesRef.current;
             const last = list[list.length - 1];
+            if (
+              last &&
+              (t - last.time > ivSec * 24 || (last.close > 0 && Math.abs(bar.close - last.close) / last.close > 0.4))
+            ) {
+              return;
+            }
             if (!last || t > last.time) {
               list.push(bar);
               if (list.length > 200) list.shift();
