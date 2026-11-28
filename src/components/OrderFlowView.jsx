@@ -2119,7 +2119,7 @@ function OrderFlowSignalChart({
 
       {/* Clean Candlestick Chart with Setup Circle Overlay + Order Book & Vertical Pressure Bar */}
       <section className="cw-panel p-3 md:p-4">
-        <div className="grid gap-3 @5xl:grid-cols-[1fr_364px]">
+        <div className="grid gap-3 @5xl:grid-cols-[1fr_350px]">
           <div
             ref={chartWrapRef}
             onClick={() => chartMenu && setChartMenu(null)}
@@ -2319,7 +2319,7 @@ function OrderFlowSignalChart({
           </div>
 
           {/* Order Book + Vertical Buyers/Sellers Pressure Meter */}
-          <div className="grid grid-cols-[1fr_84px] gap-2.5 h-[600px]">
+          <div className="grid grid-cols-[1fr_68px] gap-2.5 h-[600px]">
           <div className="rounded-xl border border-white/[0.06] bg-[#0b0c0f] flex flex-col h-[600px] overflow-hidden">
             <div className="px-3 py-2.5 border-b border-white/[0.05] flex items-center justify-between gap-2 shrink-0">
               <div>
@@ -2422,24 +2422,25 @@ function OrderFlowSignalChart({
             const buyPct = totalBookUsd > 0 ? (buyOrdersUsd / totalBookUsd) * 100 : 50;
             const sellPct = 100 - buyPct;
             return (
-              <div className="rounded-xl border border-white/[0.06] bg-[#0b0c0f] flex flex-col items-center justify-between py-3 px-2 h-[600px] overflow-hidden cw-num">
+              <div className="rounded-xl border border-white/[0.06] bg-[#0b0c0f] flex flex-col items-center justify-between py-3 px-1.5 h-[600px] overflow-hidden cw-num">
                 <div className="flex flex-col items-center gap-0.5 text-center shrink-0">
                   <span className="text-[10px] font-medium text-fog-2">Sellers</span>
-                  <span className="text-[18px] font-bold text-coral leading-tight">
+                  <span className="text-[17px] font-bold text-coral leading-tight">
                     {sellPct.toFixed(0)}%
                   </span>
-                  <span className="text-[10px] font-medium text-coral/80">
+                  <span className="text-[9.5px] font-medium text-coral/90">
                     {fmtUsd(sellOrdersUsd)}
                   </span>
                 </div>
 
-                <div className="relative flex-1 w-10 my-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] overflow-hidden flex flex-col">
+                <div className="relative flex-1 w-3.5 my-2.5 rounded-full border border-white/[0.1] bg-white/[0.04] overflow-hidden flex flex-col">
                   <div
                     className="w-full shrink-0"
                     style={{
                       height: `${sellPct}%`,
                       background:
-                        "linear-gradient(180deg, rgba(242, 112, 124, 0.45) 0%, rgba(242, 112, 124, 0.14) 100%)",
+                        "linear-gradient(180deg, rgba(255, 92, 116, 0.92) 0%, rgba(242, 112, 124, 0.55) 60%, rgba(242, 112, 124, 0.20) 100%)",
+                      boxShadow: "0 0 14px rgba(242, 112, 124, 0.35)",
                     }}
                   />
                   <div
@@ -2447,20 +2448,21 @@ function OrderFlowSignalChart({
                     style={{
                       height: `${buyPct}%`,
                       background:
-                        "linear-gradient(0deg, rgba(126, 230, 163, 0.45) 0%, rgba(126, 230, 163, 0.14) 100%)",
+                        "linear-gradient(0deg, rgba(82, 242, 152, 0.92) 0%, rgba(126, 230, 163, 0.55) 60%, rgba(126, 230, 163, 0.20) 100%)",
+                      boxShadow: "0 0 14px rgba(126, 230, 163, 0.35)",
                     }}
                   />
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 top-1/2 h-px bg-white/25 pointer-events-none"
+                    className="absolute inset-x-0 top-1/2 h-px bg-white/40 pointer-events-none"
                   />
                 </div>
 
                 <div className="flex flex-col items-center gap-0.5 text-center shrink-0">
-                  <span className="text-[10px] font-medium text-mint/80">
+                  <span className="text-[9.5px] font-medium text-mint/90">
                     {fmtUsd(buyOrdersUsd)}
                   </span>
-                  <span className="text-[18px] font-bold text-mint leading-tight">
+                  <span className="text-[17px] font-bold text-mint leading-tight">
                     {buyPct.toFixed(0)}%
                   </span>
                   <span className="text-[10px] font-medium text-fog-2">Buyers</span>
