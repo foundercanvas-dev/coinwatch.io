@@ -513,6 +513,7 @@ export default function OrderFlowView({
   if (selectedSignal) {
     return (
       <OrderFlowSignalChart
+        key={selectedSignal.id || `${selectedSignal.symbol}:${selectedSignal.timeframe}:${selectedSignal.time}`}
         signal={selectedSignal}
         timeframe={selectedSignal.timeframe || "5m"}
         risk={risk}
@@ -1854,7 +1855,7 @@ function OrderFlowSignalChart({
   }, [tfSetup, chartIv, tradePlan, tfAtr14, risk?.entryMode, setupClosed, showEntrySl, absorptions, drawAbsorptionCircles]);
 
   const baseCoin = signal.symbol.replace(/USDT$/, "");
-  const isLong = signal.side === "LONG";
+  const isLong = (tfSetup?.side || signal.side) === "LONG";
 
   return (
     <div className="space-y-4">
