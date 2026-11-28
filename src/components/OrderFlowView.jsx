@@ -249,7 +249,17 @@ function processOrderFlowSnapshot(snapshot, timeframe) {
           continue;
         }
         if (item.stoppedOut || item.reversed) historyMerged.push(item);
-        else activeMerged.push(item);
+        else {
+          activeMerged.push(item);
+          if (!chartTfCache.has(`${sym}:${tf}`)) {
+            chartTfCache.set(`${sym}:${tf}`, {
+              candles,
+              dom: null,
+              absorptions: abs,
+              ts: Date.now(),
+            });
+          }
+        }
       }
     }
   }
@@ -1374,45 +1384,33 @@ function OrderFlowSignalChart({
           const refPx = Number(signal.price || 0);
           const fetchIv = chartIv === "45m" ? "15m" : chartIv;
           const fetchLim = chartIv === "45m" ? 360 : lookbackLimit;
-          for (const url of [
-            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${fetchIv}&limit=${fetchLim}`,
-          ]) {
-            try {
-              const r = await fetch(url);
-              if (r.ok) {
-                const rows = await r.json();
-                if (Array.isArray(rows) && rows.length) {
-                  return chartIv === "45m" ? aggregateRows45m(rows) : rows;
-                }
-              }
-            } catch {
-              /* try next */
-            }
-          }
-          for (const snapUrl of [
-            `/api/orderflow/snapshot?timeframe=${encodeURIComponent(chartIv)}`,
-            `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=${encodeURIComponent(chartIv)}`,
-            ...(chartIv === "45m" ? [`/api/orderflow/snapshot?timeframe=15m`, `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=15m`] : []),
-          ]) {
-            try {
-              const r = await fetch(snapUrl);
-              if (r.ok) {
-                const json = await r.json();
-                let rows = json?.klines?.[`${sym}:${chartIv}`];
-                if ((!Array.isArray(rows) || !rows.length) && chartIv === "45m") {
-                  const r15 = json?.klines?.[`${sym}:15m`];
-                  if (Array.isArray(r15) && r15.length) rows = aggregateRows45m(r15);
-                }
-                if (Array.isArray(rows) && rows.length) return rows;
-              }
-            } catch {
-              /* try next */
-            }
-          }
-          // Only fall back to Spot if the coin is active on Spot at the same price (never delisted 2024 Spot data)
+          const withTimeout = (url, ms = 3000) => {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), ms);
+            return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(t));
+          };
+
+          // 1. Try Binance Futures directly (fast)
           try {
-            const r = await fetch(
+            const r = await withTimeout(
+              `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${fetchIv}&limit=${fetchLim}`,
+              2500,
+            );
+            if (r.ok) {
+              const rows = await r.json();
+              if (Array.isArray(rows) && rows.length) {
+                return chartIv === "45m" ? aggregateRows45m(rows) : rows;
+              }
+            }
+          } catch {
+            /* try next */
+          }
+
+          // 2. Try Binance Spot immediately (120ms) if price matches live Futures (never delisted 2024 Spot data)
+          try {
+            const r = await withTimeout(
               `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${fetchIv}&limit=${fetchLim}`,
+              2500,
             );
             if (r.ok) {
               const rows = await r.json();
@@ -1425,7 +1423,29 @@ function OrderFlowSignalChart({
               }
             }
           } catch {
-            /* ignore */
+            /* try next */
+          }
+
+          // 3. Fallback to backend snapshot (with short timeout so it never hangs)
+          for (const snapUrl of [
+            `/api/orderflow/snapshot?timeframe=${encodeURIComponent(chartIv)}`,
+            `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=${encodeURIComponent(chartIv)}`,
+            ...(chartIv === "45m" ? [`/api/orderflow/snapshot?timeframe=15m`, `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=15m`] : []),
+          ]) {
+            try {
+              const r = await withTimeout(snapUrl, 3500);
+              if (r.ok) {
+                const json = await r.json();
+                let rows = json?.klines?.[`${sym}:${chartIv}`];
+                if ((!Array.isArray(rows) || !rows.length) && chartIv === "45m") {
+                  const r15 = json?.klines?.[`${sym}:15m`];
+                  if (Array.isArray(r15) && r15.length) rows = aggregateRows45m(r15);
+                }
+                if (Array.isArray(rows) && rows.length) return rows;
+              }
+            } catch {
+              /* try next */
+            }
           }
           return null;
         };
