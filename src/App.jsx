@@ -592,8 +592,8 @@ export default function App() {
                   }`}
                 >
                   {orderFlowToast.status === "CONFIRMING"
-                    ? "Confirming Absorption…"
-                    : "Confirmed Order Flow Setup"}
+                    ? "Confirming Setup…"
+                    : "Confirmed Setup"}
                 </div>
                 <div className="text-[13px] font-semibold text-snow truncate">
                   {orderFlowToast.symbol.replace(/USDT$/, "")}/USDT ·{" "}
@@ -627,9 +627,9 @@ export default function App() {
                 setOrderFlowToast(null);
                 setActiveNav("order_flow");
               }}
-              className="cw-btn cw-btn-primary !h-8 !px-3 !text-[11px] flex-1"
+              className="h-8 px-3 text-[11px] font-semibold rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-snow border border-white/[0.12] flex-1 transition-colors"
             >
-              Open Order Flow
+              Open Setup
             </button>
           </div>
           <div className="relative h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">

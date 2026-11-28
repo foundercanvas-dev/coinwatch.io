@@ -2045,85 +2045,9 @@ function OrderFlowSignalChart({
         );
       })()}
 
-      {/* Live Order Book Buy / Sell Pressure Meter (0ms rAF + bookTicker synced, Coinwach branded) */}
-      {(() => {
-        const bidOrdersUsd = (dom.bids || []).reduce((s, b) => s + Number(b.usd || 0), 0);
-        const askOrdersUsd = (dom.asks || []).reduce((s, a) => s + Number(a.usd || 0), 0);
-        const totalBookUsd = bidOrdersUsd + askOrdersUsd;
-        const totalTradeUsd = liveVol.buyUsd + liveVol.sellUsd;
-        const buyPct = totalBookUsd > 0 ? (bidOrdersUsd / totalBookUsd) * 100 : 50;
-        const sellPct = 100 - buyPct;
-        const buyersLead = totalBookUsd > 0 && buyPct >= 52;
-        const sellersLead = totalBookUsd > 0 && sellPct >= 52;
-        const dominantLabel =
-          totalBookUsd === 0
-            ? "Syncing Book…"
-            : buyersLead
-              ? "Buyers Leading"
-              : sellersLead
-                ? "Sellers Leading"
-                : "Balanced";
-        return (
-          <div className="cw-panel px-4 py-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] cw-num">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-mint shadow-[0_0_8px_rgba(126,230,163,0.8)]" />
-                <span className="text-fog-2">Buyers (Bids)</span>
-                <span className="font-semibold text-mint">{fmtUsd(bidOrdersUsd)}</span>
-                <span className="px-1.5 py-0.5 rounded bg-mint/15 text-mint text-[11px] font-bold">
-                  {buyPct.toFixed(0)}%
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 text-[11px]">
-                <span
-                  className={`px-2 py-0.5 rounded-full font-semibold border ${
-                    buyersLead
-                      ? "bg-mint/10 border-mint/30 text-mint"
-                      : sellersLead
-                        ? "bg-coral/10 border-coral/30 text-coral"
-                        : "bg-white/[0.05] border-white/[0.1] text-snow"
-                  }`}
-                >
-                  {dominantLabel}
-                </span>
-                <span className="hidden sm:inline text-fog-2">
-                  Book <strong className="text-snow">{fmtUsd(totalBookUsd)}</strong> · {chartIv} Vol{" "}
-                  <strong className="text-snow">{fmtUsd(totalTradeUsd)}</strong>
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded bg-coral/15 text-coral text-[11px] font-bold">
-                  {sellPct.toFixed(0)}%
-                </span>
-                <span className="font-semibold text-coral">{fmtUsd(askOrdersUsd)}</span>
-                <span className="text-fog-2">Sellers (Asks)</span>
-                <span className="w-2 h-2 rounded-full bg-coral shadow-[0_0_8px_rgba(242,112,124,0.8)]" />
-              </div>
-            </div>
-
-            <div className="relative h-2 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
-              <div
-                className="h-full bg-gradient-to-r from-mint/70 to-mint"
-                style={{ width: `${buyPct}%` }}
-              />
-              <div
-                className="h-full bg-gradient-to-l from-coral/70 to-coral"
-                style={{ width: `${sellPct}%` }}
-              />
-              <span
-                aria-hidden="true"
-                className="absolute inset-y-0 left-1/2 w-px bg-white/30"
-              />
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Clean Candlestick Chart with 10% Opacity Absorption Circle Overlay + MBO DOM Side Panel */}
+      {/* Clean Candlestick Chart with Setup Circle Overlay + Order Book & Vertical Pressure Bar */}
       <section className="cw-panel p-3 md:p-4">
-        <div className="grid gap-3 @5xl:grid-cols-[1fr_280px]">
+        <div className="grid gap-3 @5xl:grid-cols-[1fr_364px]">
           <div
             ref={chartWrapRef}
             onClick={() => chartMenu && setChartMenu(null)}
@@ -2322,7 +2246,8 @@ function OrderFlowSignalChart({
             )}
           </div>
 
-          {/* MBO DOM Order Book Side Panel */}
+          {/* Order Book + Vertical Buyers/Sellers Pressure Meter */}
+          <div className="grid grid-cols-[1fr_84px] gap-2.5 h-[600px]">
           <div className="rounded-xl border border-white/[0.06] bg-[#0b0c0f] flex flex-col h-[600px] overflow-hidden">
             <div className="px-3 py-2.5 border-b border-white/[0.05] flex items-center justify-between gap-2 shrink-0">
               <div>
@@ -2415,6 +2340,62 @@ function OrderFlowSignalChart({
                 <span className="text-fog-2">{(spoofLog[0].ageMs / 1000).toFixed(1)}s</span>
               </div>
             )}
+          </div>
+
+          {/* Vertical Translucent Gradient Buyers / Sellers Pressure Bar */}
+          {(() => {
+            const buyOrdersUsd = (dom.bids || []).reduce((s, b) => s + Number(b.usd || 0), 0);
+            const sellOrdersUsd = (dom.asks || []).reduce((s, a) => s + Number(a.usd || 0), 0);
+            const totalBookUsd = buyOrdersUsd + sellOrdersUsd;
+            const buyPct = totalBookUsd > 0 ? (buyOrdersUsd / totalBookUsd) * 100 : 50;
+            const sellPct = 100 - buyPct;
+            return (
+              <div className="rounded-xl border border-white/[0.06] bg-[#0b0c0f] flex flex-col items-center justify-between py-3 px-2 h-[600px] overflow-hidden cw-num">
+                <div className="flex flex-col items-center gap-0.5 text-center shrink-0">
+                  <span className="text-[10px] font-medium text-fog-2">Sellers</span>
+                  <span className="text-[18px] font-bold text-coral leading-tight">
+                    {sellPct.toFixed(0)}%
+                  </span>
+                  <span className="text-[10px] font-medium text-coral/80">
+                    {fmtUsd(sellOrdersUsd)}
+                  </span>
+                </div>
+
+                <div className="relative flex-1 w-10 my-2.5 rounded-xl border border-white/[0.07] bg-white/[0.03] overflow-hidden flex flex-col">
+                  <div
+                    className="w-full shrink-0"
+                    style={{
+                      height: `${sellPct}%`,
+                      background:
+                        "linear-gradient(180deg, rgba(242, 112, 124, 0.45) 0%, rgba(242, 112, 124, 0.14) 100%)",
+                    }}
+                  />
+                  <div
+                    className="w-full shrink-0"
+                    style={{
+                      height: `${buyPct}%`,
+                      background:
+                        "linear-gradient(0deg, rgba(126, 230, 163, 0.45) 0%, rgba(126, 230, 163, 0.14) 100%)",
+                    }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 top-1/2 h-px bg-white/25 pointer-events-none"
+                  />
+                </div>
+
+                <div className="flex flex-col items-center gap-0.5 text-center shrink-0">
+                  <span className="text-[10px] font-medium text-mint/80">
+                    {fmtUsd(buyOrdersUsd)}
+                  </span>
+                  <span className="text-[18px] font-bold text-mint leading-tight">
+                    {buyPct.toFixed(0)}%
+                  </span>
+                  <span className="text-[10px] font-medium text-fog-2">Buyers</span>
+                </div>
+              </div>
+            );
+          })()}
           </div>
         </div>
       </section>
