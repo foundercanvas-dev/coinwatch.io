@@ -2018,30 +2018,55 @@ function OrderFlowSignalChart({
         );
       })()}
 
-      {/* Live Buy / Sell Volume Bar (single clean card) */}
+      {/* Live Order Book Buy / Sell Pressure Bar (linked to 100ms DOM Bids vs Asks) */}
       {(() => {
-        const totalUsd = liveVol.buyUsd + liveVol.sellUsd;
-        const buyPct = totalUsd > 0 ? (liveVol.buyUsd / totalUsd) * 100 : 50;
+        const bidOrdersUsd = (dom.bids || []).reduce((s, b) => s + Number(b.usd || 0), 0);
+        const askOrdersUsd = (dom.asks || []).reduce((s, a) => s + Number(a.usd || 0), 0);
+        const totalBookUsd = bidOrdersUsd + askOrdersUsd;
+        const totalTradeUsd = liveVol.buyUsd + liveVol.sellUsd;
+        const buyPct = totalBookUsd > 0 ? (bidOrdersUsd / totalBookUsd) * 100 : 50;
         const sellPct = 100 - buyPct;
+        const dominantLabel =
+          totalBookUsd === 0
+            ? "Syncing Book…"
+            : buyPct >= 52
+              ? "Buyers Dominant"
+              : sellPct >= 52
+                ? "Sellers Dominant"
+                : "Balanced";
         return (
           <div className="cw-panel relative h-12 overflow-hidden">
             <div
-              className="absolute inset-y-0 left-0 bg-gradient-to-r from-mint/[0.24] via-mint/[0.13] to-mint/[0.03] transition-[width] duration-150 ease-out"
+              className="absolute inset-y-0 left-0 bg-gradient-to-r from-mint/[0.26] via-mint/[0.14] to-mint/[0.03] transition-[width] duration-100 ease-out"
               style={{ width: `${buyPct}%` }}
             />
             <div
-              className="absolute inset-y-0 right-0 bg-gradient-to-l from-coral/[0.24] via-coral/[0.13] to-coral/[0.03] transition-[width] duration-150 ease-out"
+              className="absolute inset-y-0 right-0 bg-gradient-to-l from-coral/[0.26] via-coral/[0.14] to-coral/[0.03] transition-[width] duration-100 ease-out"
               style={{ width: `${sellPct}%` }}
             />
             <div className="relative flex h-full items-center justify-between gap-2 px-4 text-[12px] cw-num">
               <span className="text-mint font-semibold">
-                Buy {fmtUsd(liveVol.buyUsd)} <span className="opacity-80">({buyPct.toFixed(0)}%)</span>
+                Buy Orders {fmtUsd(bidOrdersUsd)} <span className="opacity-80">({buyPct.toFixed(0)}%)</span>
               </span>
-              <span className="hidden sm:inline text-fog-2">
-                {chartIv} Volume: <strong className="text-snow">{fmtUsd(totalUsd)}</strong>
+              <span className="hidden md:inline-flex items-center gap-2 text-fog-2">
+                <span
+                  className={
+                    buyPct >= 52 ? "text-mint font-semibold" : sellPct >= 52 ? "text-coral font-semibold" : "text-snow font-semibold"
+                  }
+                >
+                  {dominantLabel}
+                </span>
+                <span>·</span>
+                <span>
+                  Book: <strong className="text-snow">{fmtUsd(totalBookUsd)}</strong>
+                </span>
+                <span>·</span>
+                <span>
+                  {chartIv} Vol: <strong className="text-snow">{fmtUsd(totalTradeUsd)}</strong>
+                </span>
               </span>
               <span className="text-coral font-semibold">
-                Sell {fmtUsd(liveVol.sellUsd)} <span className="opacity-80">({sellPct.toFixed(0)}%)</span>
+                Sell Orders {fmtUsd(askOrdersUsd)} <span className="opacity-80">({sellPct.toFixed(0)}%)</span>
               </span>
             </div>
           </div>
