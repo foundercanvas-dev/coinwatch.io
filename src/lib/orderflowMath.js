@@ -356,9 +356,10 @@ export function detectAbsorptionSignals(
     const prevDelta = prevBuy - Math.max(0, Number(prev.volume || 0) - prevBuy);
 
     const candleVol = Number(cur.volume || 0);
+    const isLive = i === candles.length - 1;
 
-    // Strict 2.0x volume gate
-    if (!(candleVol >= avgVol * 2.0)) continue;
+    // Live forming candle triggers early at 1.5x for zero-delay CONFIRMING; closed candles require 2.0x
+    if (!(candleVol >= avgVol * (isLive ? 1.5 : 2.0))) continue;
 
     const atRecentLow = cur.low <= recentLow * 1.0005;
     const atRecentHigh = cur.high >= recentHigh * 0.9995;
@@ -400,10 +401,11 @@ export function detectAbsorptionSignals(
 
       const movePct = cur.close > 0 ? ((latestClose - cur.close) / cur.close) * 100 : 0;
       const score = Math.min(99, baseScore + (deltaFlippedUp ? 8 : 0));
-      const isLive = i === candles.length - 1;
       const nextCandle = candles[i + 1];
-      const reactionOk = Boolean(nextCandle && nextCandle.close > cur.close);
+      const reactionOk = Boolean(nextCandle && nextCandle.close >= cur.close * 0.9995);
       const status = !isLive && reactionOk ? "CONFIRMED" : "CONFIRMING";
+      const entryPrice = nextCandle ? nextCandle.open : cur.close;
+      const stopPrice = cur.low;
       signals.push({
         id: `abs-long-${symbol}-${cur.time}`,
         type: "ABSORPTION",
@@ -413,6 +415,8 @@ export function detectAbsorptionSignals(
         confirmTime: nextCandle ? nextCandle.time : cur.time,
         status,
         isLive,
+        entryPrice,
+        stopPrice,
         price: cur.low,
         triggerClose: cur.close,
         open: cur.open,
@@ -448,10 +452,11 @@ export function detectAbsorptionSignals(
 
       const movePct = cur.close > 0 ? ((latestClose - cur.close) / cur.close) * 100 : 0;
       const score = Math.min(99, baseScore + (deltaFlippedDown ? 8 : 0));
-      const isLive = i === candles.length - 1;
       const nextCandle = candles[i + 1];
-      const reactionOk = Boolean(nextCandle && nextCandle.close < cur.close);
+      const reactionOk = Boolean(nextCandle && nextCandle.close <= cur.close * 1.0005);
       const status = !isLive && reactionOk ? "CONFIRMED" : "CONFIRMING";
+      const entryPrice = nextCandle ? nextCandle.open : cur.close;
+      const stopPrice = cur.high;
       signals.push({
         id: `abs-short-${symbol}-${cur.time}`,
         type: "ABSORPTION",
@@ -461,6 +466,8 @@ export function detectAbsorptionSignals(
         confirmTime: nextCandle ? nextCandle.time : cur.time,
         status,
         isLive,
+        entryPrice,
+        stopPrice,
         price: cur.high,
         triggerClose: cur.close,
         open: cur.open,

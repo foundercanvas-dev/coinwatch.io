@@ -431,14 +431,15 @@ export default function App() {
   const notifyOrderFlow = React.useCallback(
     (list) => {
       if (!Array.isArray(list)) return;
+      const keyOf = (s) => `${s.id}:${s.status || "CONFIRMED"}`;
       if (!orderFlowSeededRef.current) {
-        for (const s of list) seenOrderFlowIdsRef.current.add(s.id);
+        for (const s of list) seenOrderFlowIdsRef.current.add(keyOf(s));
         orderFlowSeededRef.current = true;
         return;
       }
       if (!list.length) return;
-      const freshSig = list.find((s) => !seenOrderFlowIdsRef.current.has(s.id));
-      for (const s of list) seenOrderFlowIdsRef.current.add(s.id);
+      const freshSig = list.find((s) => !seenOrderFlowIdsRef.current.has(keyOf(s)));
+      for (const s of list) seenOrderFlowIdsRef.current.add(keyOf(s));
       if (!freshSig || !popupsEnabled) return;
 
       setOrderFlowToast(freshSig);
@@ -463,7 +464,7 @@ export default function App() {
       }
     };
     poll();
-    const timer = setInterval(poll, 10000);
+    const timer = setInterval(poll, 8000);
     return () => {
       alive = false;
       clearInterval(timer);
@@ -585,8 +586,14 @@ export default function App() {
                 isPump={orderFlowToast.side === "LONG"}
               />
               <div className="min-w-0">
-                <div className="text-[12px] font-semibold text-mint">
-                  New Order Flow Setup
+                <div
+                  className={`text-[12px] font-semibold ${
+                    orderFlowToast.status === "CONFIRMING" ? "text-terminal-yellow" : "text-mint"
+                  }`}
+                >
+                  {orderFlowToast.status === "CONFIRMING"
+                    ? "Confirming Absorption…"
+                    : "Confirmed Order Flow Setup"}
                 </div>
                 <div className="text-[13px] font-semibold text-snow truncate">
                   {orderFlowToast.symbol.replace(/USDT$/, "")}/USDT ·{" "}

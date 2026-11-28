@@ -1373,6 +1373,7 @@ function OrderFlowSignalChart({
       let pendingPrice = null;
       let pendingVol = null;
       let pendingDom = null;
+      let lastLiveAbsMs = 0;
       let circleRaf = 0;
       const scheduleCircles = () => {
         if (circleRaf) return;
@@ -1499,6 +1500,15 @@ function OrderFlowSignalChart({
               if (list.length > 200) list.shift();
               pendingPrice = bar.close;
               pendingVol = { buyUsd: bar.buyVol * bar.close, sellUsd: bar.sellVol * bar.close };
+              // Next candle just started -> immediately confirm any closed absorption & plot ENTRY/SL
+              const hvn = updateHvnState(list);
+              const allAbs = detectAbsorptionSignals(list, sym, hvn, { includeStopped: true, includeLive: true });
+              const nextAbs = [...allAbs];
+              if (chartIv === signal.timeframe && !nextAbs.some((s) => s.time === signal.time && s.side === signal.side)) {
+                nextAbs.unshift(signal);
+              }
+              absorptionsRef.current = nextAbs;
+              setAbsorptions(nextAbs);
               try {
                 seriesRef.current?.update(bar);
                 scheduleCircles();
@@ -1513,9 +1523,11 @@ function OrderFlowSignalChart({
               last.volume = Math.max(last.volume, bar.volume);
               last.buyVol = Math.max(last.buyVol, bar.buyVol);
               last.sellVol = Math.max(last.sellVol, bar.sellVol);
-              if (k.x) {
-                last.close = bar.close;
-                const hvn = updateHvnState(list);
+              last.close = bar.close;
+              const nowMs = Date.now();
+              if (k.x || nowMs - lastLiveAbsMs >= 1500) {
+                lastLiveAbsMs = nowMs;
+                const hvn = k.x ? updateHvnState(list) : computeHvnProfile(list, 50);
                 const allAbs = detectAbsorptionSignals(list, sym, hvn, { includeStopped: true, includeLive: true });
                 const nextAbs = [...allAbs];
                 if (chartIv === signal.timeframe && !nextAbs.some((s) => s.time === signal.time && s.side === signal.side)) {
@@ -1725,6 +1737,7 @@ function OrderFlowSignalChart({
       let stopPrice = lockedEntrySlRef.current.sl;
       if (lockedEntrySlRef.current.key !== lockKey || !(entryPrice > 0)) {
         entryPrice =
+          tfSetup.entryPrice ||
           tradePlan?.entry ||
           calculateSmartEntry({
             triggerClose: tfSetup.triggerClose || tfSetup.price,
@@ -1737,7 +1750,9 @@ function OrderFlowSignalChart({
             entryMode: risk?.entryMode || "retest",
           });
         stopPrice =
-          tradePlan?.stop || (tfSetup.side === "SHORT" ? tfSetup.high : tfSetup.low);
+          tfSetup.stopPrice ||
+          tradePlan?.stop ||
+          (tfSetup.side === "SHORT" ? tfSetup.high : tfSetup.low);
         lockedEntrySlRef.current = { key: lockKey, entry: entryPrice, sl: stopPrice };
       }
       const specs = [
