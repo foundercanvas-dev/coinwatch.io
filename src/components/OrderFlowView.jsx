@@ -96,42 +96,45 @@ async function fetchLiquidFuturesSymbols() {
 }
 
 const CHART_TIMEFRAMES = [
-  { value: "1m", label: "1m" },
-  { value: "3m", label: "3m" },
   { value: "5m", label: "5m" },
   { value: "15m", label: "15m" },
+  { value: "30m", label: "30m" },
+  { value: "45m", label: "45m" },
   { value: "1h", label: "1h" },
+  { value: "2h", label: "2h" },
   { value: "4h", label: "4h" },
   { value: "1d", label: "1d" },
 ];
 
 const TIMEFRAMES = [{ value: "all", label: "All" }, ...CHART_TIMEFRAMES];
 
-const ALL_SCAN_TFS = ["1m", "5m", "15m", "1h"];
+const ALL_SCAN_TFS = ["5m", "15m", "30m", "45m", "1h"];
 
 const IV_SEC = {
-  "1m": 60,
-  "3m": 180,
   "5m": 300,
   "15m": 900,
+  "30m": 1800,
+  "45m": 2700,
   "1h": 3600,
+  "2h": 7200,
   "4h": 14400,
   "1d": 86400,
 };
 
 const NEW_WINDOW_SEC = {
-  "1m": 180,
-  "3m": 360,
   "5m": 600,
   "15m": 1200,
-  "1h": 1800,
-  "4h": 2700,
-  "1d": 3600,
+  "30m": 1800,
+  "45m": 2100,
+  "1h": 2400,
+  "2h": 3000,
+  "4h": 3600,
+  "1d": 5400,
 };
 
 const newWindowFor = (tf) => NEW_WINDOW_SEC[tf] || 600;
 
-const OF_CACHE_PREFIX = "cw.of.cache.v1.";
+const OF_CACHE_PREFIX = "cw.of.cache.v2.";
 const OF_FRESH_MS = 10_000;
 const OF_STALE_MAX_MS = 300_000;
 const memoryOrderFlowCache = new Map();
@@ -166,8 +169,37 @@ function writeOrderFlowCache(tf, data) {
   }
 }
 
+function aggregateRows45m(rows15m) {
+  if (!Array.isArray(rows15m) || !rows15m.length) return [];
+  const buckets = new Map();
+  for (const r of rows15m) {
+    const tMs = Number(r[0]);
+    const bMs = Math.floor(tMs / 2_700_000) * 2_700_000;
+    const o = Number(r[1]);
+    const h = Number(r[2]);
+    const l = Number(r[3]);
+    const c = Number(r[4]);
+    const v = Number(r[5]);
+    const bv = Number(r[9] ?? v * 0.5);
+    const prev = buckets.get(bMs);
+    if (!prev) {
+      buckets.set(bMs, [bMs, o, h, l, c, v, Number(r[6]), Number(r[7] || 0), Number(r[8] || 0), bv]);
+    } else {
+      prev[2] = Math.max(prev[2], h);
+      prev[3] = Math.min(prev[3], l);
+      prev[4] = c;
+      prev[5] += v;
+      prev[6] = Number(r[6]);
+      prev[7] += Number(r[7] || 0);
+      prev[8] += Number(r[8] || 0);
+      prev[9] += bv;
+    }
+  }
+  return [...buckets.values()].sort((a, b) => a[0] - b[0]);
+}
+
 function processOrderFlowSnapshot(snapshot, timeframe) {
-  const targetTfs = timeframe === "all" ? ["1m", "5m", "15m"] : [timeframe];
+  const targetTfs = timeframe === "all" ? ["5m", "15m", "30m", "45m", "1h"] : [timeframe];
   const symbols = Array.isArray(snapshot?.symbols) ? snapshot.symbols : FALLBACK_SYMBOLS;
   const klinesMap = snapshot?.klines || {};
   const depthsMap = snapshot?.depths || {};
@@ -180,7 +212,11 @@ function processOrderFlowSnapshot(snapshot, timeframe) {
 
   for (const tf of targetTfs) {
     for (const sym of symbols) {
-      const rows = klinesMap[`${sym}:${tf}`];
+      let rows = klinesMap[`${sym}:${tf}`];
+      if ((!Array.isArray(rows) || !rows.length) && tf === "45m") {
+        const rows15 = klinesMap[`${sym}:15m`];
+        if (Array.isArray(rows15) && rows15.length) rows = aggregateRows45m(rows15);
+      }
       if (!Array.isArray(rows) || !rows.length) continue;
       const candles = parseBinanceKlines(rows);
       if (candles.length < 20) continue;
@@ -208,6 +244,10 @@ function processOrderFlowSnapshot(snapshot, timeframe) {
           hasCvdDivergence: Boolean(divergence && divergence.side === sig.side),
           score: Math.min(99, sig.score + (divergence && divergence.side === sig.side ? 5 : 0)),
         };
+        // Tighten 5m LONG setups (require HVN confluence or high score >= 78) to boost win rate
+        if (tf === "5m" && item.side === "LONG" && !item.nearHvn && item.score < 78) {
+          continue;
+        }
         if (item.stoppedOut || item.reversed) historyMerged.push(item);
         else activeMerged.push(item);
       }
@@ -259,6 +299,9 @@ function processOrderFlowSnapshot(snapshot, timeframe) {
     .filter((s) => s.tier !== "C")
     .sort((a, b) => {
       if (a.tier !== b.tier) return a.tier === "A+" ? -1 : 1;
+      const aHero = a.timeframe === "15m" || a.timeframe === "30m" ? 1 : 0;
+      const bHero = b.timeframe === "15m" || b.timeframe === "30m" ? 1 : 0;
+      if (aHero !== bHero) return bHero - aHero;
       return b.time - a.time;
     });
 
@@ -306,7 +349,7 @@ async function runSharedOrderFlowScan(timeframe = "all", { force = false } = {})
       const processed = processOrderFlowSnapshot(snapshot, timeframe);
       writeOrderFlowCache(timeframe, processed);
       if (timeframe === "all") {
-        for (const subTf of ["1m", "5m", "15m"]) {
+        for (const subTf of ["5m", "15m", "30m", "45m", "1h"]) {
           writeOrderFlowCache(subTf, processOrderFlowSnapshot(snapshot, subTf));
         }
       }
@@ -315,7 +358,7 @@ async function runSharedOrderFlowScan(timeframe = "all", { force = false } = {})
 
     // Fallback path: direct throttled Binance scan
     const allSymbols = await fetchLiquidFuturesSymbols();
-    const targetTfs = timeframe === "all" ? ["1m", "5m", "15m"] : [timeframe];
+    const targetTfs = timeframe === "all" ? ["5m", "15m", "30m", "1h"] : [timeframe === "45m" ? "15m" : timeframe];
     const symbols = allSymbols.slice(0, 120);
     const klinesMap = {};
     const batchSize = 12;
@@ -327,16 +370,18 @@ async function runSharedOrderFlowScan(timeframe = "all", { force = false } = {})
       const batch = jobs.slice(i, i + batchSize);
       const results = await Promise.allSettled(
         batch.map(async ({ sym, tf }) => {
+          const lim = tf === "15m" && (timeframe === "all" || timeframe === "45m") ? 240 : 100;
           let rows = await fetch(
-            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=100`,
+            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
           ).then((r) => r.json());
           if (!Array.isArray(rows)) {
             rows = await fetch(
-              `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=100`,
+              `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
             ).then((r) => r.json());
           }
           if (Array.isArray(rows) && rows.length) {
             klinesMap[`${sym}:${tf}`] = rows;
+            if (tf === "15m") klinesMap[`${sym}:45m`] = aggregateRows45m(rows).slice(-100);
           }
         }),
       );
@@ -365,7 +410,7 @@ function prefetchAllOrderFlowTimeframes() {
   const now = Date.now();
   if (now - lastPrefetchAt < 25_000) return;
   lastPrefetchAt = now;
-  const allTfs = ["1m", "3m", "5m", "15m", "1h", "4h", "1d"];
+  const allTfs = ["5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d"];
   Promise.allSettled(
     allTfs.map((tf) => {
       const cached = readOrderFlowCache(tf);
@@ -379,8 +424,12 @@ export async function fetchOrderFlowNewSignals() {
   const result = await runSharedOrderFlowScan("all");
   prefetchAllOrderFlowTimeframes();
   const nowS = Math.floor(Date.now() / 1000);
+  const allowedAlertTfs = new Set(["5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d"]);
   const fresh = (result.signals || []).filter(
-    (s) => s.tier !== "C" && nowS - (s.time - TZ_SHIFT) <= newWindowFor(s.timeframe),
+    (s) =>
+      s.tier !== "C" &&
+      allowedAlertTfs.has(String(s.timeframe || "").toLowerCase()) &&
+      nowS - (s.time - TZ_SHIFT) <= newWindowFor(s.timeframe),
   );
   return fresh.sort((a, b) => b.time - a.time);
 }
@@ -1273,20 +1322,22 @@ function OrderFlowSignalChart({
           const k = `${sym}:${tf}`;
           const prev = chartTfCache.get(k);
           if (prev && Date.now() - prev.ts < 20_000) return;
-          const lim = getLookbackForTimeframe(tf);
+          const lim = tf === "45m" ? 360 : getLookbackForTimeframe(tf);
+          const fetchIv = tf === "45m" ? "15m" : tf;
           let rows = null;
           for (const url of [
-            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
+            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${fetchIv}&limit=${lim}`,
             `/api/orderflow/snapshot?timeframe=${encodeURIComponent(tf)}`,
             `https://coinwatch-io.onrender.com/api/orderflow/snapshot?timeframe=${encodeURIComponent(tf)}`,
-            `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${lim}`,
+            `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${fetchIv}&limit=${lim}`,
           ]) {
             try {
               const r = await fetch(url);
               if (r.ok) {
                 const j = await r.json();
-                const cand = Array.isArray(j) ? j : j?.klines?.[`${sym}:${tf}`];
+                let cand = Array.isArray(j) ? j : j?.klines?.[`${sym}:${tf}`];
                 if (Array.isArray(cand) && cand.length) {
+                  if (tf === "45m" && Array.isArray(j)) cand = aggregateRows45m(cand);
                   const lastClose = Number(cand[cand.length - 1][4] || 0);
                   if (url.includes("api.binance.com") && refPx > 0 && Math.abs(lastClose - refPx) / refPx > 0.4) {
                     continue;
@@ -1320,14 +1371,18 @@ function OrderFlowSignalChart({
         const lookbackLimit = getLookbackForTimeframe(chartIv);
         const fetchKlinesSafe = async () => {
           const refPx = Number(signal.price || 0);
+          const fetchIv = chartIv === "45m" ? "15m" : chartIv;
+          const fetchLim = chartIv === "45m" ? 360 : lookbackLimit;
           for (const url of [
-            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${chartIv}&limit=${lookbackLimit}`,
+            `https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${fetchIv}&limit=${fetchLim}`,
           ]) {
             try {
               const r = await fetch(url);
               if (r.ok) {
                 const rows = await r.json();
-                if (Array.isArray(rows) && rows.length) return rows;
+                if (Array.isArray(rows) && rows.length) {
+                  return chartIv === "45m" ? aggregateRows45m(rows) : rows;
+                }
               }
             } catch {
               /* try next */
@@ -1351,14 +1406,15 @@ function OrderFlowSignalChart({
           // Only fall back to Spot if the coin is active on Spot at the same price (never delisted 2024 Spot data)
           try {
             const r = await fetch(
-              `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${chartIv}&limit=${lookbackLimit}`,
+              `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${fetchIv}&limit=${fetchLim}`,
             );
             if (r.ok) {
               const rows = await r.json();
               if (Array.isArray(rows) && rows.length) {
-                const lastClose = Number(rows[rows.length - 1][4] || 0);
+                const out = chartIv === "45m" ? aggregateRows45m(rows) : rows;
+                const lastClose = Number(out[out.length - 1][4] || 0);
                 if (!(refPx > 0 && Math.abs(lastClose - refPx) / refPx > 0.4)) {
-                  return rows;
+                  return out;
                 }
               }
             }
@@ -1529,8 +1585,9 @@ function OrderFlowSignalChart({
         uiRaf = requestAnimationFrame(flushUiNow);
       };
 
+      const wsKlineIv = chartIv === "45m" ? "15m" : chartIv;
       ws = new WebSocket(
-        `wss://fstream.binance.com/stream?streams=${symLower}@trade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${chartIv}`,
+        `wss://fstream.binance.com/stream?streams=${symLower}@trade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${wsKlineIv}`,
       );
       ws.onopen = () => alive && setLive(true);
       ws.onmessage = (evt) => {
@@ -1640,7 +1697,8 @@ function OrderFlowSignalChart({
           } else if (stream.includes("@kline_")) {
             const k = data.k;
             if (!k) return;
-            const t = Math.floor(Number(k.t) / 1000) + TZ_SHIFT;
+            const rawSec = Math.floor(Number(k.t) / 1000);
+            const t = (chartIv === "45m" ? Math.floor(rawSec / ivSec) * ivSec : rawSec) + TZ_SHIFT;
             const vol = Number(k.v);
             const buyVol = Number(k.V);
             const bar = {
@@ -1966,7 +2024,15 @@ function OrderFlowSignalChart({
           (tfSetup.side === "SHORT" ? tfSetup.high : tfSetup.low);
         lockedEntrySlRef.current = { key: lockKey, entry: entryPrice, sl: stopPrice };
       }
+      const riskDist = Math.abs(entryPrice - stopPrice);
+      const tpPrice =
+        riskDist > 0
+          ? tfSetup.side === "LONG"
+            ? entryPrice + riskDist * 1.5
+            : entryPrice - riskDist * 1.5
+          : 0;
       const specs = [
+        ["TP 1.5R", tpPrice, "#e6c97a", LineStyle.Dashed],
         ["ENTRY", entryPrice, "#7ee6a3", LineStyle.Solid],
         ["SL", stopPrice, "#f2707c", LineStyle.Solid],
       ];

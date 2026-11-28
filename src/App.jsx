@@ -431,15 +431,17 @@ export default function App() {
   const notifyOrderFlow = React.useCallback(
     (list) => {
       if (!Array.isArray(list)) return;
+      const allowedTfs = new Set(["5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d"]);
+      const filtered = list.filter((s) => allowedTfs.has(String(s.timeframe || "").toLowerCase()));
       const keyOf = (s) => `${s.id}:${s.status || "CONFIRMED"}`;
       if (!orderFlowSeededRef.current) {
-        for (const s of list) seenOrderFlowIdsRef.current.add(keyOf(s));
+        for (const s of filtered) seenOrderFlowIdsRef.current.add(keyOf(s));
         orderFlowSeededRef.current = true;
         return;
       }
-      if (!list.length) return;
-      const freshSig = list.find((s) => !seenOrderFlowIdsRef.current.has(keyOf(s)));
-      for (const s of list) seenOrderFlowIdsRef.current.add(keyOf(s));
+      if (!filtered.length) return;
+      const freshSig = filtered.find((s) => !seenOrderFlowIdsRef.current.has(keyOf(s)));
+      for (const s of filtered) seenOrderFlowIdsRef.current.add(keyOf(s));
       if (!freshSig || !popupsEnabled) return;
 
       setOrderFlowToast(freshSig);

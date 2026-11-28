@@ -131,7 +131,7 @@ async def orderflow_prewarm_loop():
         try:
             await build_orderflow_snapshot("all")
             if cycle % 2 == 0:
-                for tf in ("3m", "1h", "4h", "1d"):
+                for tf in ("30m", "45m", "1h", "2h", "4h", "1d"):
                     await build_orderflow_snapshot(tf)
                     await asyncio.sleep(0.5)
         except Exception as e:

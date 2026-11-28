@@ -355,11 +355,12 @@ _OF_EXCLUDED_SYMBOLS = {
 }
 _OF_SNAPSHOT_TTL_SEC = 25.0
 _OF_KLINE_TTL_BY_TF = {
-    "1m": 20.0,
-    "3m": 30.0,
     "5m": 30.0,
     "15m": 45.0,
+    "30m": 60.0,
+    "45m": 60.0,
     "1h": 120.0,
+    "2h": 150.0,
     "4h": 180.0,
     "1d": 300.0,
 }
@@ -404,6 +405,36 @@ async def _fetch_liquid_of_symbols(client: httpx.AsyncClient) -> List[str]:
     return _of_symbols_cache["symbols"] or list(_OF_FALLBACK_SYMBOLS)
 
 
+def _aggregate_klines_45m(rows_15m: list) -> list:
+    """Aggregate 15m Binance klines into 45m (2,700,000 ms) buckets."""
+    buckets = {}
+    order = []
+    for r in rows_15m or []:
+        t_ms = int(r[0])
+        b_ms = (t_ms // 2_700_000) * 2_700_000
+        vol = float(r[5])
+        qvol = float(r[7])
+        buy_vol = float(r[9]) if len(r) > 9 else vol * 0.5
+        if b_ms not in buckets:
+            buckets[b_ms] = [b_ms, float(r[1]), float(r[2]), float(r[3]), float(r[4]), vol, int(r[6]), qvol, int(r[8]), buy_vol]
+            order.append(b_ms)
+        else:
+            cur = buckets[b_ms]
+            cur[2] = max(cur[2], float(r[2]))
+            cur[3] = min(cur[3], float(r[3]))
+            cur[4] = float(r[4])
+            cur[5] += vol
+            cur[6] = int(r[6])
+            cur[7] += qvol
+            cur[8] += int(r[8])
+            cur[9] += buy_vol
+    return [
+        [b[0], str(b[1]), str(b[2]), str(b[3]), str(b[4]), str(b[5]), b[6], str(b[7]), b[8], str(b[9])]
+        for b_ms in order
+        for b in (buckets[b_ms],)
+    ]
+
+
 async def _fetch_of_klines(client: httpx.AsyncClient, sem: asyncio.Semaphore, sym: str, tf: str):
     key = f"{sym}:{tf}"
     ttl = _OF_KLINE_TTL_BY_TF.get(tf, 45.0)
@@ -411,10 +442,12 @@ async def _fetch_of_klines(client: httpx.AsyncClient, sem: asyncio.Semaphore, sy
     cached = _of_kline_cache.get(key)
     if cached and (now - cached[0]) < ttl:
         return key, cached[1]
+    fetch_tf = "15m" if tf == "45m" else tf
+    fetch_lim = 240 if tf == "45m" else 100
     async with sem:
         for url in (
-            f"https://fapi.binance.com/fapi/v1/klines?symbol={sym}&interval={tf}&limit=100",
-            f"https://api.binance.com/api/v3/klines?symbol={sym}&interval={tf}&limit=100",
+            f"https://fapi.binance.com/fapi/v1/klines?symbol={sym}&interval={fetch_tf}&limit={fetch_lim}",
+            f"https://api.binance.com/api/v3/klines?symbol={sym}&interval={fetch_tf}&limit={fetch_lim}",
         ):
             try:
                 resp = await client.get(url, timeout=6.0)
@@ -422,6 +455,8 @@ async def _fetch_of_klines(client: httpx.AsyncClient, sem: asyncio.Semaphore, sy
                     data = resp.json()
                     if isinstance(data, list) and data:
                         trimmed = [r[:10] for r in data]
+                        if tf == "45m":
+                            trimmed = _aggregate_klines_45m(trimmed)[-100:]
                         _of_kline_cache[key] = (time.time(), trimmed)
                         return key, trimmed
             except Exception:
@@ -446,7 +481,7 @@ async def _fetch_of_depth(client: httpx.AsyncClient, sem: asyncio.Semaphore, sym
 
 
 async def build_orderflow_snapshot(timeframe: str = "all") -> Dict[str, Any]:
-    tf_key = timeframe if timeframe in ("all", "1m", "3m", "5m", "15m", "1h", "4h", "1d") else "all"
+    tf_key = timeframe if timeframe in ("all", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d") else "all"
     now = time.time()
     cached = _of_snapshot_cache.get(tf_key)
     if cached and (now - cached["fetched_at"]) < _OF_SNAPSHOT_TTL_SEC:
@@ -459,7 +494,7 @@ async def build_orderflow_snapshot(timeframe: str = "all") -> Dict[str, Any]:
         if cached and (now - cached["fetched_at"]) < _OF_SNAPSHOT_TTL_SEC:
             return cached["payload"]
 
-        target_tfs = ["1m", "5m", "15m"] if tf_key == "all" else [tf_key]
+        target_tfs = ["5m", "15m", "30m", "1h"] if tf_key == "all" else [tf_key]
         sem = asyncio.Semaphore(16)
         async with httpx.AsyncClient() as client:
             symbols = await _fetch_liquid_of_symbols(client)
