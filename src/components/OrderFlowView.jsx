@@ -1356,14 +1356,23 @@ function OrderFlowSignalChart({
         const allAbs = detectAbsorptionSignals(parsed, sym, hvn, { includeStopped: true, includeLive: true });
         const list = [...allAbs];
         if (chartIv === signal.timeframe && !list.some((s) => s.time === signal.time && s.side === signal.side)) {
-          const nextC = parsed.find((c) => c.time > signal.time);
+          const nextC = candlesRef.current.find((c) => c.time > signal.time);
           const promoted =
             nextC && signal.status === "CONFIRMING"
               ? {
                   ...signal,
                   status: "CONFIRMED",
-                  entryPrice: nextC.open,
-                  stopPrice: signal.side === "LONG" ? signal.low : signal.high,
+                  entryPrice: +(
+                    nextC.open -
+                    (signal.side === "LONG"
+                      ? Math.max(0, nextC.open - signal.low) * 0.25
+                      : -Math.max(0, signal.high - nextC.open) * 0.25)
+                  ).toFixed(8),
+                  stopPrice:
+                    signal.stopPrice ||
+                    (signal.side === "LONG"
+                      ? +(signal.low * 0.998).toFixed(8)
+                      : +(signal.high * 1.002).toFixed(8)),
                 }
               : signal;
           list.unshift(promoted);
@@ -1400,6 +1409,19 @@ function OrderFlowSignalChart({
         }
         if (pendingVol !== null) {
           setLiveVol(pendingVol);
+          // Keep live forming candle absorption circle volume ticking up in real time
+          const curBars = candlesRef.current;
+          const liveBar = curBars[curBars.length - 1];
+          if (liveBar && absorptionsRef.current.length) {
+            let changed = false;
+            for (const s of absorptionsRef.current) {
+              if (s.time === liveBar.time) {
+                s.absorbedVol = s.side === "LONG" ? +(liveBar.sellVol || 0).toFixed(1) : +(liveBar.buyVol || 0).toFixed(1);
+                changed = true;
+              }
+            }
+            if (changed) scheduleCircles();
+          }
           pendingVol = null;
         }
         if (pendingDom !== null) {
@@ -1615,14 +1637,23 @@ function OrderFlowSignalChart({
         const allAbs = detectAbsorptionSignals(candlesRef.current, sym, hvn, { includeStopped: true, includeLive: true });
         const list = [...allAbs];
         if (chartIv === signal.timeframe && !list.some((s) => s.time === signal.time && s.side === signal.side)) {
-          const nextC = parsed.find((c) => c.time > signal.time);
+          const nextC = candlesRef.current.find((c) => c.time > signal.time);
           const promoted =
             nextC && signal.status === "CONFIRMING"
               ? {
                   ...signal,
                   status: "CONFIRMED",
-                  entryPrice: nextC.open,
-                  stopPrice: signal.side === "LONG" ? signal.low : signal.high,
+                  entryPrice: +(
+                    nextC.open -
+                    (signal.side === "LONG"
+                      ? Math.max(0, nextC.open - signal.low) * 0.25
+                      : -Math.max(0, signal.high - nextC.open) * 0.25)
+                  ).toFixed(8),
+                  stopPrice:
+                    signal.stopPrice ||
+                    (signal.side === "LONG"
+                      ? +(signal.low * 0.998).toFixed(8)
+                      : +(signal.high * 1.002).toFixed(8)),
                 }
               : signal;
           list.unshift(promoted);
@@ -1698,7 +1729,7 @@ function OrderFlowSignalChart({
       return true;
     }
     if (!candles.length) return false;
-    const stopPrice = tradePlan?.stop || (tfSetup.side === "SHORT" ? tfSetup.high : tfSetup.low);
+    const stopPrice = tfSetup.stopPrice || tradePlan?.stop || (tfSetup.side === "SHORT" ? tfSetup.high : tfSetup.low);
     if (!(stopPrice > 0)) return false;
     if (lastPrice > 0) {
       if ((tfSetup.side === "LONG" && lastPrice <= stopPrice) || (tfSetup.side === "SHORT" && lastPrice >= stopPrice)) {

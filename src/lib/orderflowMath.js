@@ -391,9 +391,11 @@ export function detectAbsorptionSignals(
       i - lastLongIdx >= 5
     ) {
       lastLongIdx = i;
+      const localAtr = computeAtr14(candles.slice(Math.max(0, i - 15), i + 1));
+      const stopPrice = +(cur.low - Math.max(cur.low * 0.002, localAtr * 0.65)).toFixed(8);
       let stoppedOut = false;
       for (let j = i + 1; j < candles.length; j++) {
-        if (candles[j].low <= cur.low) {
+        if (candles[j].low <= stopPrice) {
           stoppedOut = true;
           break;
         }
@@ -404,8 +406,8 @@ export function detectAbsorptionSignals(
       const nextCandle = candles[i + 1];
       const reactionOk = Boolean(nextCandle && nextCandle.close >= cur.close * 0.9995);
       const status = !isLive && reactionOk ? "CONFIRMED" : "CONFIRMING";
-      const entryPrice = nextCandle ? nextCandle.open : cur.close;
-      const stopPrice = cur.low;
+      const baseRef = nextCandle ? nextCandle.open : cur.close;
+      const entryPrice = +(baseRef - Math.max(0, baseRef - cur.low) * 0.25).toFixed(8);
       signals.push({
         id: `abs-long-${symbol}-${cur.time}`,
         type: "ABSORPTION",
@@ -442,9 +444,11 @@ export function detectAbsorptionSignals(
       i - lastShortIdx >= 5
     ) {
       lastShortIdx = i;
+      const localAtr = computeAtr14(candles.slice(Math.max(0, i - 15), i + 1));
+      const stopPrice = +(cur.high + Math.max(cur.high * 0.002, localAtr * 0.65)).toFixed(8);
       let stoppedOut = false;
       for (let j = i + 1; j < candles.length; j++) {
-        if (candles[j].high >= cur.high) {
+        if (candles[j].high >= stopPrice) {
           stoppedOut = true;
           break;
         }
@@ -455,8 +459,8 @@ export function detectAbsorptionSignals(
       const nextCandle = candles[i + 1];
       const reactionOk = Boolean(nextCandle && nextCandle.close <= cur.close * 1.0005);
       const status = !isLive && reactionOk ? "CONFIRMED" : "CONFIRMING";
-      const entryPrice = nextCandle ? nextCandle.open : cur.close;
-      const stopPrice = cur.high;
+      const baseRef = nextCandle ? nextCandle.open : cur.close;
+      const entryPrice = +(baseRef + Math.max(0, cur.high - baseRef) * 0.25).toFixed(8);
       signals.push({
         id: `abs-short-${symbol}-${cur.time}`,
         type: "ABSORPTION",
