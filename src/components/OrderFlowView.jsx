@@ -1356,7 +1356,17 @@ function OrderFlowSignalChart({
         const allAbs = detectAbsorptionSignals(parsed, sym, hvn, { includeStopped: true, includeLive: true });
         const list = [...allAbs];
         if (chartIv === signal.timeframe && !list.some((s) => s.time === signal.time && s.side === signal.side)) {
-          list.unshift(signal);
+          const nextC = parsed.find((c) => c.time > signal.time);
+          const promoted =
+            nextC && signal.status === "CONFIRMING"
+              ? {
+                  ...signal,
+                  status: "CONFIRMED",
+                  entryPrice: nextC.open,
+                  stopPrice: signal.side === "LONG" ? signal.low : signal.high,
+                }
+              : signal;
+          list.unshift(promoted);
         }
         absorptionsRef.current = list;
         setAbsorptions(list);
@@ -1505,7 +1515,17 @@ function OrderFlowSignalChart({
               const allAbs = detectAbsorptionSignals(list, sym, hvn, { includeStopped: true, includeLive: true });
               const nextAbs = [...allAbs];
               if (chartIv === signal.timeframe && !nextAbs.some((s) => s.time === signal.time && s.side === signal.side)) {
-                nextAbs.unshift(signal);
+                const nextC = list.find((c) => c.time > signal.time);
+                const promoted =
+                  nextC && signal.status === "CONFIRMING"
+                    ? {
+                        ...signal,
+                        status: "CONFIRMED",
+                        entryPrice: nextC.open,
+                        stopPrice: signal.side === "LONG" ? signal.low : signal.high,
+                      }
+                    : signal;
+                nextAbs.unshift(promoted);
               }
               absorptionsRef.current = nextAbs;
               setAbsorptions(nextAbs);
@@ -1531,7 +1551,17 @@ function OrderFlowSignalChart({
                 const allAbs = detectAbsorptionSignals(list, sym, hvn, { includeStopped: true, includeLive: true });
                 const nextAbs = [...allAbs];
                 if (chartIv === signal.timeframe && !nextAbs.some((s) => s.time === signal.time && s.side === signal.side)) {
-                  nextAbs.unshift(signal);
+                  const nextC = list.find((c) => c.time > signal.time);
+                  const promoted =
+                    nextC && signal.status === "CONFIRMING"
+                      ? {
+                          ...signal,
+                          status: "CONFIRMED",
+                          entryPrice: nextC.open,
+                          stopPrice: signal.side === "LONG" ? signal.low : signal.high,
+                        }
+                      : signal;
+                  nextAbs.unshift(promoted);
                 }
                 absorptionsRef.current = nextAbs;
                 setAbsorptions(nextAbs);
@@ -1585,7 +1615,17 @@ function OrderFlowSignalChart({
         const allAbs = detectAbsorptionSignals(candlesRef.current, sym, hvn, { includeStopped: true, includeLive: true });
         const list = [...allAbs];
         if (chartIv === signal.timeframe && !list.some((s) => s.time === signal.time && s.side === signal.side)) {
-          list.unshift(signal);
+          const nextC = parsed.find((c) => c.time > signal.time);
+          const promoted =
+            nextC && signal.status === "CONFIRMING"
+              ? {
+                  ...signal,
+                  status: "CONFIRMED",
+                  entryPrice: nextC.open,
+                  stopPrice: signal.side === "LONG" ? signal.low : signal.high,
+                }
+              : signal;
+          list.unshift(promoted);
         }
         absorptionsRef.current = list;
         setAbsorptions(list);

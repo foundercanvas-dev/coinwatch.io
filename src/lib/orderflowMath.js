@@ -358,8 +358,8 @@ export function detectAbsorptionSignals(
     const candleVol = Number(cur.volume || 0);
     const isLive = i === candles.length - 1;
 
-    // Live forming candle triggers early at 1.5x for zero-delay CONFIRMING; closed candles require 2.0x
-    if (!(candleVol >= avgVol * (isLive ? 1.5 : 2.0))) continue;
+    // Consistent 1.5x live / 1.6x closed threshold so CONFIRMING signals never vanish on candle close
+    if (!(candleVol >= avgVol * (isLive ? 1.5 : 1.6))) continue;
 
     const atRecentLow = cur.low <= recentLow * 1.0005;
     const atRecentHigh = cur.high >= recentHigh * 0.9995;
