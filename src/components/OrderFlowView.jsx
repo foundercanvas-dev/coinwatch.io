@@ -1395,6 +1395,7 @@ function OrderFlowSignalChart({
       let pendingDom = null;
       let lastLiveAbsMs = 0;
       let circleRaf = 0;
+      let uiRaf = 0;
       const scheduleCircles = () => {
         if (circleRaf) return;
         circleRaf = requestAnimationFrame(() => {
@@ -1402,7 +1403,8 @@ function OrderFlowSignalChart({
           drawAbsorptionCircles();
         });
       };
-      const uiFlushTimer = setInterval(() => {
+      const flushUiNow = () => {
+        uiRaf = 0;
         if (!alive) return;
         if (pendingPrice !== null) {
           setLastPrice(pendingPrice);
@@ -1410,7 +1412,6 @@ function OrderFlowSignalChart({
         }
         if (pendingVol !== null) {
           setLiveVol(pendingVol);
-          // Keep live forming candle absorption circle volume ticking up in real time
           const curBars = candlesRef.current;
           const liveBar = curBars[curBars.length - 1];
           if (liveBar && absorptionsRef.current.length) {
@@ -1429,10 +1430,14 @@ function OrderFlowSignalChart({
           setDom(pendingDom);
           pendingDom = null;
         }
-      }, 100);
+      };
+      const scheduleUiFlush = () => {
+        if (uiRaf) return;
+        uiRaf = requestAnimationFrame(flushUiNow);
+      };
 
       ws = new WebSocket(
-        `wss://fstream.binance.com/stream?streams=${symLower}@trade/${symLower}@depth20@100ms/${symLower}@kline_${chartIv}`,
+        `wss://fstream.binance.com/stream?streams=${symLower}@trade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${chartIv}`,
       );
       ws.onopen = () => alive && setLive(true);
       ws.onmessage = (evt) => {
@@ -1443,7 +1448,27 @@ function OrderFlowSignalChart({
           const data = msg.data;
           if (!data) return;
 
-          if (stream.endsWith("@trade") || stream.endsWith("@aggTrade")) {
+          if (stream.endsWith("@bookTicker")) {
+            const bidPx = Number(data.b);
+            const bidQty = Number(data.B);
+            const askPx = Number(data.a);
+            const askQty = Number(data.A);
+            if (bidPx > 0 && askPx > 0 && domRef.current?.bids?.length && domRef.current?.asks?.length) {
+              const nextBids = [...domRef.current.bids];
+              const nextAsks = [...domRef.current.asks];
+              nextBids[0] = { ...nextBids[0], price: bidPx, qty: bidQty, usd: bidPx * bidQty };
+              nextAsks[nextAsks.length - 1] = {
+                ...nextAsks[nextAsks.length - 1],
+                price: askPx,
+                qty: askQty,
+                usd: askPx * askQty,
+              };
+              const nextDom = { ...domRef.current, bids: nextBids, asks: nextAsks };
+              domRef.current = nextDom;
+              pendingDom = nextDom;
+              scheduleUiFlush();
+            }
+          } else if (stream.endsWith("@trade") || stream.endsWith("@aggTrade")) {
             const price = Number(data.p);
             const qty = Number(data.q);
             const isSell = Boolean(data.m);
@@ -1451,6 +1476,7 @@ function OrderFlowSignalChart({
             const bucketTime = Math.floor(tradeSec / ivSec) * ivSec + TZ_SHIFT;
             if (!(price > 0)) return;
             pendingPrice = price;
+            scheduleUiFlush();
             const list = candlesRef.current;
             if (list.length) {
               const last = list[list.length - 1];
@@ -1507,6 +1533,7 @@ function OrderFlowSignalChart({
             );
             domRef.current = analyzed;
             pendingDom = analyzed;
+            scheduleUiFlush();
             if (analyzed.spoofs.length) {
               setSpoofLog((prev) => [...analyzed.spoofs, ...prev].slice(0, 6));
             }
@@ -1602,7 +1629,7 @@ function OrderFlowSignalChart({
         }
       };
       ws.onclose = () => {
-        clearInterval(uiFlushTimer);
+        if (uiRaf) cancelAnimationFrame(uiRaf);
         if (circleRaf) cancelAnimationFrame(circleRaf);
         if (!alive) return;
         setLive(false);
@@ -2018,7 +2045,7 @@ function OrderFlowSignalChart({
         );
       })()}
 
-      {/* Live Order Book Buy / Sell Pressure Bar (linked to 100ms DOM Bids vs Asks) */}
+      {/* Live Order Book Buy / Sell Pressure Meter (0ms rAF + bookTicker synced, Coinwach branded) */}
       {(() => {
         const bidOrdersUsd = (dom.bids || []).reduce((s, b) => s + Number(b.usd || 0), 0);
         const askOrdersUsd = (dom.asks || []).reduce((s, a) => s + Number(a.usd || 0), 0);
@@ -2026,48 +2053,69 @@ function OrderFlowSignalChart({
         const totalTradeUsd = liveVol.buyUsd + liveVol.sellUsd;
         const buyPct = totalBookUsd > 0 ? (bidOrdersUsd / totalBookUsd) * 100 : 50;
         const sellPct = 100 - buyPct;
+        const buyersLead = totalBookUsd > 0 && buyPct >= 52;
+        const sellersLead = totalBookUsd > 0 && sellPct >= 52;
         const dominantLabel =
           totalBookUsd === 0
             ? "Syncing Book…"
-            : buyPct >= 52
-              ? "Buyers Dominant"
-              : sellPct >= 52
-                ? "Sellers Dominant"
+            : buyersLead
+              ? "Buyers Leading"
+              : sellersLead
+                ? "Sellers Leading"
                 : "Balanced";
         return (
-          <div className="cw-panel relative h-12 overflow-hidden">
-            <div
-              className="absolute inset-y-0 left-0 bg-gradient-to-r from-mint/[0.26] via-mint/[0.14] to-mint/[0.03] transition-[width] duration-100 ease-out"
-              style={{ width: `${buyPct}%` }}
-            />
-            <div
-              className="absolute inset-y-0 right-0 bg-gradient-to-l from-coral/[0.26] via-coral/[0.14] to-coral/[0.03] transition-[width] duration-100 ease-out"
-              style={{ width: `${sellPct}%` }}
-            />
-            <div className="relative flex h-full items-center justify-between gap-2 px-4 text-[12px] cw-num">
-              <span className="text-mint font-semibold">
-                Buy Orders {fmtUsd(bidOrdersUsd)} <span className="opacity-80">({buyPct.toFixed(0)}%)</span>
-              </span>
-              <span className="hidden md:inline-flex items-center gap-2 text-fog-2">
+          <div className="cw-panel px-4 py-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] cw-num">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-mint shadow-[0_0_8px_rgba(126,230,163,0.8)]" />
+                <span className="text-fog-2">Buyers (Bids)</span>
+                <span className="font-semibold text-mint">{fmtUsd(bidOrdersUsd)}</span>
+                <span className="px-1.5 py-0.5 rounded bg-mint/15 text-mint text-[11px] font-bold">
+                  {buyPct.toFixed(0)}%
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px]">
                 <span
-                  className={
-                    buyPct >= 52 ? "text-mint font-semibold" : sellPct >= 52 ? "text-coral font-semibold" : "text-snow font-semibold"
-                  }
+                  className={`px-2 py-0.5 rounded-full font-semibold border ${
+                    buyersLead
+                      ? "bg-mint/10 border-mint/30 text-mint"
+                      : sellersLead
+                        ? "bg-coral/10 border-coral/30 text-coral"
+                        : "bg-white/[0.05] border-white/[0.1] text-snow"
+                  }`}
                 >
                   {dominantLabel}
                 </span>
-                <span>·</span>
-                <span>
-                  Book: <strong className="text-snow">{fmtUsd(totalBookUsd)}</strong>
+                <span className="hidden sm:inline text-fog-2">
+                  Book <strong className="text-snow">{fmtUsd(totalBookUsd)}</strong> · {chartIv} Vol{" "}
+                  <strong className="text-snow">{fmtUsd(totalTradeUsd)}</strong>
                 </span>
-                <span>·</span>
-                <span>
-                  {chartIv} Vol: <strong className="text-snow">{fmtUsd(totalTradeUsd)}</strong>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded bg-coral/15 text-coral text-[11px] font-bold">
+                  {sellPct.toFixed(0)}%
                 </span>
-              </span>
-              <span className="text-coral font-semibold">
-                Sell Orders {fmtUsd(askOrdersUsd)} <span className="opacity-80">({sellPct.toFixed(0)}%)</span>
-              </span>
+                <span className="font-semibold text-coral">{fmtUsd(askOrdersUsd)}</span>
+                <span className="text-fog-2">Sellers (Asks)</span>
+                <span className="w-2 h-2 rounded-full bg-coral shadow-[0_0_8px_rgba(242,112,124,0.8)]" />
+              </div>
+            </div>
+
+            <div className="relative h-2 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
+              <div
+                className="h-full bg-gradient-to-r from-mint/70 to-mint"
+                style={{ width: `${buyPct}%` }}
+              />
+              <div
+                className="h-full bg-gradient-to-l from-coral/70 to-coral"
+                style={{ width: `${sellPct}%` }}
+              />
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-1/2 w-px bg-white/30"
+              />
             </div>
           </div>
         );
