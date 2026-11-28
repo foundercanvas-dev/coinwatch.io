@@ -2059,18 +2059,18 @@ function OrderFlowSignalChart({
         lockedEntrySlRef.current = { key: lockKey, entry: entryPrice, sl: stopPrice };
       }
       const riskDist = Math.abs(entryPrice - stopPrice);
-      const tpPrice =
-        riskDist > 0
-          ? tfSetup.side === "LONG"
-            ? entryPrice + riskDist * 1.5
-            : entryPrice - riskDist * 1.5
-          : 0;
+      const dirSign = tfSetup.side === "LONG" ? 1 : -1;
+      const bePartialPrice = riskDist > 0 ? entryPrice + dirSign * riskDist * 1.0 : 0;
+      const tp1Price = riskDist > 0 ? entryPrice + dirSign * riskDist * 1.5 : 0;
+      const tp2Price = riskDist > 0 ? entryPrice + dirSign * riskDist * 2.0 : 0;
       const specs = [
-        ["TP 1.5R", tpPrice, "#e6c97a", LineStyle.Dashed],
-        ["ENTRY", entryPrice, "#7ee6a3", LineStyle.Solid],
-        ["SL", stopPrice, "#f2707c", LineStyle.Solid],
+        ["TP2", tp2Price, "rgba(126, 230, 163, 0.24)", LineStyle.Dotted, 1],
+        ["TP1", tp1Price, "rgba(126, 230, 163, 0.28)", LineStyle.Dotted, 1],
+        ["BE / PARTIAL", bePartialPrice, "rgba(255, 255, 255, 0.20)", LineStyle.Dotted, 1],
+        ["ENTRY", entryPrice, "#7ee6a3", LineStyle.Solid, 2],
+        ["SL", stopPrice, "#f2707c", LineStyle.Solid, 2],
       ];
-      for (const [title, price, color, lineStyle] of specs) {
+      for (const [title, price, color, lineStyle, lineWidth] of specs) {
         if (!(price > 0)) continue;
         try {
           lines.push(
@@ -2079,7 +2079,7 @@ function OrderFlowSignalChart({
               title,
               color,
               lineStyle,
-              lineWidth: 2,
+              lineWidth,
               lineVisible: true,
               axisLabelVisible: true,
             }),
