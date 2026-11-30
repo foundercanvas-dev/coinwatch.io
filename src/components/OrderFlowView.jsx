@@ -1503,6 +1503,8 @@ function OrderFlowSignalChart({
         if (parsed.length) {
           preloadChartTfs();
         }
+        // Always allow fresh exchange candles to replace any stale instant-cache hydration
+        seededRef.current = false;
         candlesRef.current = parsed;
         setCandles(parsed);
         if (parsed.length) {
@@ -1571,7 +1573,9 @@ function OrderFlowSignalChart({
       let pendingPrice = null;
       let pendingVol = null;
       let pendingDom = null;
+      let pendingBar = null;
       let lastLiveAbsMs = 0;
+      let lastGapRefreshMs = 0;
       let circleRaf = 0;
       let uiRaf = 0;
       const scheduleCircles = () => {
@@ -1584,6 +1588,15 @@ function OrderFlowSignalChart({
       const flushUiNow = () => {
         uiRaf = 0;
         if (!alive) return;
+        if (pendingBar !== null) {
+          try {
+            seriesRef.current?.update(pendingBar);
+            scheduleCircles();
+          } catch {
+            /* ignore */
+          }
+          pendingBar = null;
+        }
         if (pendingPrice !== null) {
           setLastPrice(pendingPrice);
           pendingPrice = null;
@@ -1616,7 +1629,7 @@ function OrderFlowSignalChart({
 
       const wsKlineIv = chartIv === "45m" ? "15m" : chartIv;
       ws = new WebSocket(
-        `wss://fstream.binance.com/stream?streams=${symLower}@trade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${wsKlineIv}`,
+        `wss://fstream.binance.com/stream?streams=${symLower}@aggTrade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${wsKlineIv}`,
       );
       ws.onopen = () => alive && setLive(true);
       ws.onmessage = (evt) => {
@@ -1664,19 +1677,26 @@ function OrderFlowSignalChart({
             const list = candlesRef.current;
             if (list.length) {
               const last = list[list.length - 1];
-              // Guard against mismatched/stale candle series creating a vertical spike
+              // Guard only against multi-day delisted Spot vs live Futures mismatch (>7 days & >40% price jump)
               if (
-                (bucketTime - last.time > ivSec * 24) ||
-                (last.close > 0 && Math.abs(price - last.close) / last.close > 0.4)
+                bucketTime - last.time > 86400 * 7 &&
+                last.close > 0 &&
+                Math.abs(price - last.close) / last.close > 0.4
               ) {
                 return;
               }
               if (bucketTime > last.time) {
+                const hasGap = bucketTime - last.time > ivSec * 2;
+                if (hasGap && Date.now() - lastGapRefreshMs > 10_000) {
+                  lastGapRefreshMs = Date.now();
+                  load();
+                }
+                const barOpen = hasGap ? price : last.close;
                 const newBar = {
                   time: bucketTime,
-                  open: last.close,
-                  high: Math.max(last.close, price),
-                  low: Math.min(last.close, price),
+                  open: barOpen,
+                  high: Math.max(barOpen, price),
+                  low: Math.min(barOpen, price),
                   close: price,
                   volume: qty,
                   buyVol: isSell ? 0 : qty,
@@ -1684,16 +1704,12 @@ function OrderFlowSignalChart({
                 };
                 list.push(newBar);
                 if (list.length > 200) list.shift();
+                pendingBar = newBar;
                 pendingVol = {
                   buyUsd: newBar.buyVol * price,
                   sellUsd: newBar.sellVol * price,
                 };
-                try {
-                  seriesRef.current?.update(newBar);
-                  scheduleCircles();
-                } catch {
-                  /* ignore */
-                }
+                scheduleUiFlush();
               } else if (bucketTime === last.time) {
                 last.close = price;
                 if (price > last.high) last.high = price;
@@ -1701,16 +1717,12 @@ function OrderFlowSignalChart({
                 last.volume += qty;
                 if (isSell) last.sellVol += qty;
                 else last.buyVol += qty;
+                pendingBar = last;
                 pendingVol = {
                   buyUsd: last.buyVol * price,
                   sellUsd: last.sellVol * price,
                 };
-                try {
-                  seriesRef.current?.update(last);
-                  scheduleCircles();
-                } catch {
-                  /* ignore */
-                }
+                scheduleUiFlush();
               }
             }
           } else if (stream.includes("@depth20")) {
@@ -1749,7 +1761,9 @@ function OrderFlowSignalChart({
             const last = list[list.length - 1];
             if (
               last &&
-              (t - last.time > ivSec * 24 || (last.close > 0 && Math.abs(bar.close - last.close) / last.close > 0.4))
+              t - last.time > 86400 * 7 &&
+              last.close > 0 &&
+              Math.abs(bar.close - last.close) / last.close > 0.4
             ) {
               return;
             }
@@ -1758,6 +1772,8 @@ function OrderFlowSignalChart({
               if (list.length > 200) list.shift();
               pendingPrice = bar.close;
               pendingVol = { buyUsd: bar.buyVol * bar.close, sellUsd: bar.sellVol * bar.close };
+              pendingBar = bar;
+              scheduleUiFlush();
               // Next candle just started -> immediately confirm any closed absorption & plot ENTRY/SL
               const hvn = updateHvnState(list);
               const allAbs = detectAbsorptionSignals(list, sym, hvn, { includeStopped: true, includeLive: true });
@@ -1777,12 +1793,6 @@ function OrderFlowSignalChart({
               }
               absorptionsRef.current = nextAbs;
               setAbsorptions(nextAbs);
-              try {
-                seriesRef.current?.update(bar);
-                scheduleCircles();
-              } catch {
-                /* ignore */
-              }
             } else if (t === last.time) {
               // Sync official open/high/low/volume without snapping live tick price backwards
               last.open = bar.open;
@@ -1792,6 +1802,8 @@ function OrderFlowSignalChart({
               last.buyVol = Math.max(last.buyVol, bar.buyVol);
               last.sellVol = Math.max(last.sellVol, bar.sellVol);
               last.close = bar.close;
+              pendingBar = last;
+              scheduleUiFlush();
               const nowMs = Date.now();
               if (k.x || nowMs - lastLiveAbsMs >= 1500) {
                 lastLiveAbsMs = nowMs;
@@ -1813,12 +1825,6 @@ function OrderFlowSignalChart({
                 }
                 absorptionsRef.current = nextAbs;
                 setAbsorptions(nextAbs);
-              }
-              try {
-                seriesRef.current?.update(last);
-                scheduleCircles();
-              } catch {
-                /* ignore */
               }
             }
           }
