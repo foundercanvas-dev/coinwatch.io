@@ -1576,6 +1576,7 @@ function OrderFlowSignalChart({
       let pendingBar = null;
       let lastLiveAbsMs = 0;
       let lastGapRefreshMs = 0;
+      let lastPaintMs = 0;
       let circleRaf = 0;
       let uiRaf = 0;
       const scheduleCircles = () => {
@@ -1585,16 +1586,27 @@ function OrderFlowSignalChart({
           drawAbsorptionCircles();
         });
       };
+      const paintBarNow = (bar) => {
+        if (!bar || !seriesRef.current) return;
+        try {
+          seriesRef.current.update({
+            time: bar.time,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+          });
+          lastPaintMs = performance.now();
+          scheduleCircles();
+        } catch {
+          /* ignore */
+        }
+      };
       const flushUiNow = () => {
         uiRaf = 0;
         if (!alive) return;
         if (pendingBar !== null) {
-          try {
-            seriesRef.current?.update(pendingBar);
-            scheduleCircles();
-          } catch {
-            /* ignore */
-          }
+          paintBarNow(pendingBar);
           pendingBar = null;
         }
         if (pendingPrice !== null) {
@@ -1622,14 +1634,23 @@ function OrderFlowSignalChart({
           pendingDom = null;
         }
       };
-      const scheduleUiFlush = () => {
+      const scheduleUiFlush = (barForImmediate = null) => {
+        if (barForImmediate) {
+          const nowP = performance.now();
+          if (nowP - lastPaintMs >= 16) {
+            paintBarNow(barForImmediate);
+            pendingBar = null;
+          } else {
+            pendingBar = barForImmediate;
+          }
+        }
         if (uiRaf) return;
         uiRaf = requestAnimationFrame(flushUiNow);
       };
 
       const wsKlineIv = chartIv === "45m" ? "15m" : chartIv;
       ws = new WebSocket(
-        `wss://fstream.binance.com/stream?streams=${symLower}@aggTrade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${wsKlineIv}`,
+        `wss://fstream.binance.com/stream?streams=${symLower}@trade/${symLower}@bookTicker/${symLower}@depth20@100ms/${symLower}@kline_${wsKlineIv}`,
       );
       ws.onopen = () => alive && setLive(true);
       ws.onmessage = (evt) => {
@@ -1663,7 +1684,19 @@ function OrderFlowSignalChart({
               const nextDom = { ...domRef.current, bids: nextBids, asks: nextAsks };
               domRef.current = nextDom;
               pendingDom = nextDom;
-              scheduleUiFlush();
+              // Keep live chart candle synced at 0ms whenever best bid/ask moves past last trade price
+              const curBars = candlesRef.current;
+              const liveBar = curBars[curBars.length - 1];
+              let spreadSyncedBar = null;
+              if (liveBar && (liveBar.close < bidPx || liveBar.close > askPx)) {
+                const clamped = liveBar.close < bidPx ? bidPx : askPx;
+                liveBar.close = clamped;
+                if (clamped > liveBar.high) liveBar.high = clamped;
+                if (clamped < liveBar.low) liveBar.low = clamped;
+                pendingPrice = clamped;
+                spreadSyncedBar = liveBar;
+              }
+              scheduleUiFlush(spreadSyncedBar);
             }
           } else if (stream.endsWith("@trade") || stream.endsWith("@aggTrade")) {
             const price = Number(data.p);
@@ -1704,12 +1737,11 @@ function OrderFlowSignalChart({
                 };
                 list.push(newBar);
                 if (list.length > 200) list.shift();
-                pendingBar = newBar;
                 pendingVol = {
                   buyUsd: newBar.buyVol * price,
                   sellUsd: newBar.sellVol * price,
                 };
-                scheduleUiFlush();
+                scheduleUiFlush(newBar);
               } else if (bucketTime === last.time) {
                 last.close = price;
                 if (price > last.high) last.high = price;
@@ -1717,12 +1749,11 @@ function OrderFlowSignalChart({
                 last.volume += qty;
                 if (isSell) last.sellVol += qty;
                 else last.buyVol += qty;
-                pendingBar = last;
                 pendingVol = {
                   buyUsd: last.buyVol * price,
                   sellUsd: last.sellVol * price,
                 };
-                scheduleUiFlush();
+                scheduleUiFlush(last);
               }
             }
           } else if (stream.includes("@depth20")) {
@@ -1794,16 +1825,15 @@ function OrderFlowSignalChart({
               absorptionsRef.current = nextAbs;
               setAbsorptions(nextAbs);
             } else if (t === last.time) {
-              // Sync official open/high/low/volume without snapping live tick price backwards
+              // Sync official open/high/low/volume without snapping live 0ms tick price backwards
               last.open = bar.open;
               last.high = Math.max(last.high, bar.high);
               last.low = Math.min(last.low, bar.low);
               last.volume = Math.max(last.volume, bar.volume);
               last.buyVol = Math.max(last.buyVol, bar.buyVol);
               last.sellVol = Math.max(last.sellVol, bar.sellVol);
-              last.close = bar.close;
-              pendingBar = last;
-              scheduleUiFlush();
+              if (k.x) last.close = bar.close;
+              scheduleUiFlush(last);
               const nowMs = Date.now();
               if (k.x || nowMs - lastLiveAbsMs >= 1500) {
                 lastLiveAbsMs = nowMs;
